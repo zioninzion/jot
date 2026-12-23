@@ -414,6 +414,39 @@ function! s:FoldShape(own) abort
   silent! normal! zE
   setlocal foldmethod=expr
   call winrestview(l:view)
+  for [l:key, l:way] in [['j', 'j'], ['k', 'k'], ['<Down>', 'j'], ['<Up>', 'k']]
+    for l:mode in ['n', 'x']
+      if a:own
+        execute l:mode . 'noremap <buffer> <silent>' l:key '<Cmd>call <SID>Line("' . l:way . '")<CR>'
+      else
+        execute 'silent!' l:mode . 'unmap <buffer>' l:key
+      endif
+    endfor
+  endfor
+endfunction
+
+" j and k while notes are folded: from a point straight to the next line in view, over the blank
+" lines between them. From a line of open notes they move as always
+function! s:Line(way) abort
+  for l:i in range(v:count1)
+    let l:levels = s:Own()[0]
+    let l:from = getcurpos()
+    let l:start = foldclosed('.') > 0 ? foldclosed('.') : line('.')
+    let l:skip = l:levels[l:start - 1] is# '>1'
+    let l:was = 0
+    while l:was != line('.')
+      let l:was = line('.')
+      execute 'normal!' a:way
+      if !l:skip || getline('.') =~# '\S'
+        break
+      endif
+    endwhile
+    " only blank lines on this side
+    if l:skip && getline('.') !~# '\S'
+      call setpos('.', l:from)
+      break
+    endif
+  endfor
 endfunction
 
 function! s:FoldBranches(keys) abort

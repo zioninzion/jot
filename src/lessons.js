@@ -103,7 +103,7 @@ export const lessons = [
     keys: [
       ['za · zc · zo', 'Toggle, close or open the fold at the cursor. The preview follows Vim.'],
       ['zM · zR', 'Close or open all folds.'],
-      ['zn · zN', 'Fold only the notes, of this point or of all points. Every point and the scripture reading stay in view. The date, speaker and hymns fold under the title. Press it again to open them.'],
+      ['zn · zN', 'Fold only the notes, of this point or of all points. Every point and the scripture reading stay in view. The date, speaker and hymns fold under the title. In Vim, j and k then go from point to point. Press it again to open them.'],
       ['gO', 'Toggle outline only in the preview. Restore the previous folds, notes, study and open verses with the same shortcut.'],
       ['Aa', 'Adjust preview text size and side margins for the session. Choose “Use theme defaults” to reset both controls.'],
       [':JotStop · :JotPreview', 'Stop or start the live preview service. Verse and library lookups also use it.'],

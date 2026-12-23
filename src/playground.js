@@ -664,7 +664,7 @@ async function paper(lines, { verses: withVerses, notes = true }) {
   return html.join('');
 }
 function share() {
-  const study = isStudy(cur), options = study ? [['c', 'copy, formatted'], ['p', 'PDF'], ['h', 'handout, questions only']] : [['c', 'copy, formatted'], ['p', 'PDF'], ['v', 'PDF with the verses'], ['o', 'PDF, outline only']];
+  const study = isStudy(cur), options = study ? [['c', 'copy, formatted'], ['p', 'PDF'], ['h', 'handout, questions only']] : [['c', 'copy, formatted'], ['h', 'HTML file'], ['p', 'PDF'], ['v', 'PDF with the verses'], ['o', 'PDF, outline only']];
   const box = el('div', 'pick'), list = el('div', 'pick-list');
   const press = async (key) => {
     const hit = options.find((o) => o[0] === key.toLowerCase());
@@ -672,9 +672,9 @@ function share() {
     back();
     if (!hit) return used(key);
     let lines = linesOf();
-    if (key === 'h') { lines = [`# ${title(cur)}`, ...blocks(lines).filter((b) => b.kind === 'q' && b.text).map((b) => `${/\d+/.exec(b.label)[0]}. ${b.text}`)]; if (lines.length < 2) return say('no questions yet'); }
+    if (study && key === 'h') { lines = [`# ${title(cur)}`, ...blocks(lines).filter((b) => b.kind === 'q' && b.text).map((b) => `${/\d+/.exec(b.label)[0]}. ${b.text}`)]; if (lines.length < 2) return say('no questions yet'); }
     const html = await paper(lines, { verses: key === 'v', notes: key !== 'o' });
-    page(key === 'c' ? 'Copied (practice only; your clipboard is unchanged)' : 'PDF preview (no file is made)', html);
+    page(key === 'c' ? 'Copied (practice only; your clipboard is unchanged)' : !study && key === 'h' ? 'HTML preview (no file is made)' : 'PDF preview (no file is made)', html);
     document.querySelectorAll('#over .ln').forEach((l) => l.style.setProperty('--in', l.dataset.in));
   };
   for (const [k, t] of options) { const r = el('div', '', `${k}   ${t}`); r.onclick = () => press(k); list.append(r); }
@@ -802,7 +802,7 @@ function shell(line) {
   switch (sub) {
     case '': { const p = now().replace(/[/: ]/g, '-') + '.md'; if (!files.has(p)) create(p, ''); open(p); return 'a new note, open below'; }
     case 'app': return 'opens the Mac app (the first time, it is built)';
-    case 'help': return 'jot [name]   jot ls [words]   jot last   jot folder   jot idea TEXT   jot ideas\njot find   jot trash   jot backup   jot import FILE [folder]   jot pdf NAME   jot phone [off]';
+    case 'help': return 'jot [name]   jot ls [words]   jot last   jot folder   jot idea TEXT   jot ideas\njot find   jot trash   jot backup   jot import FILE [folder]   jot pdf NAME   jot html NAME   jot phone [off]';
     case 'ls': { const ref = parseQuery(a), hit = notePaths().filter((p) => (ref ? overlaps(p, ref) : (p + textOf(p)).toLowerCase().includes(a.toLowerCase()))); return hit.length ? names(hit) : `no note has "${a}"`; }
     case 'last': open(notePaths().find((p) => p !== cur) || cur); return `opened ${cur}, below`;
     case 'folder': return `Finder shows: ${[...new Set(notePaths().map((p) => folderOf(p) || p))].join('   ')}`;
@@ -813,6 +813,7 @@ function shell(line) {
     case 'backup': notePaths().forEach((p) => version(p)); return `backed up ${notePaths().length} practice notes`;
     case 'phone': return a === 'off' ? 'phone access is off' : 'shows a code for your phone, through Tailscale';
     case 'pdf': { const p = notePaths().find((x) => x.toLowerCase().includes((rest[0] || '\0').toLowerCase())); return p ? `would write ${title(p)}.pdf to Downloads${a.includes('--verses') ? ', with the verses' : a.includes('--outline') ? ', outline only' : ''}` : 'which note? try jot pdf romans'; }
+    case 'html': { const p = notePaths().find((x) => x.toLowerCase().includes((rest[0] || '\0').toLowerCase())); return p ? `would write ${title(p)}.html to Downloads` : 'which note? try jot html romans'; }
     case 'import': {
       const words = rest.filter((w) => !w.startsWith('-')), [file, folder = ''] = words;
       if (rest.includes('--dry')) return `${file || 'the clipboard'}: 2 messages found, nothing written`;

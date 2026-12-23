@@ -97,9 +97,10 @@ Verses printed in full under the points are left out, since a reference opens th
 bin/jot pdf campus/romans                 # the same from the shell
 bin/jot pdf "Dec Semi 27" --verses        # a whole folder in one PDF, each note on a new page
 bin/jot pdf "Dec Semi 27" --outline
+bin/jot html campus/romans                # a web page instead (a folder works too)
 ```
 
-It needs Chrome, Edge or Brave. The font is TeX Gyre Schola, in `fonts/` with its license.
+A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with its license.
 
 ## Trash
 
@@ -129,7 +130,7 @@ In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `
 
 `gl` shows the same list inside Vim: `Enter` opens, `/` finds, `n` starts a new note, `r` renames, `m` moves to a folder inside the notes folder, `h` shows earlier versions and brings one back, `d` deletes it, after asking (see Trash below), `t` shows the trash. `gr` lists the notes that mention the verse at the cursor.
 
-`gy` shares the note: `c` copies it formatted, `p` saves a PDF in Downloads (see Printing below). `:keys` turns the line of keys at the bottom off or on.
+`gy` shares the note: `c` copies it formatted, `h` saves a web page (an HTML file) in Downloads, `p` a PDF (see Printing below). `:keys` turns the line of keys at the bottom off or on.
 
 **Study sessions.** `go` opens a study note beside the message note (`romans.study.md` next to `romans.md`), and jumps between a point and its questions. The message note is never changed.
 
@@ -233,7 +234,7 @@ hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
 find-notes.mjs  notes that mention a verse
 app/            the Mac app (bin/app builds and opens it; term.html, src/term.js: its terminal half; test.swift: scripted runs)
-share.mjs       formatted copy and PDF (print.mjs: the printed page, bin/pdf.mjs: the command, fonts/)
+share.mjs       formatted copy, HTML and PDF (print.mjs: the printed page, bin/pdf.mjs: both commands, fonts/)
 import.mjs      outline importer (bin/import.mjs: the command, pdf-rows.mjs: PDF, bin/ocr.swift: scans)
 trash.mjs       delete, restore, move; empties the trash after 30 days
 phone.mjs       phone server: sync, and who may ask

@@ -75,7 +75,7 @@ export const PLAY = {
   quotes: ['I. The Body\nII. Grace', 'Q grace, Space, j, Space, Enter · Q lee body, then l, then gf · gQ on the Find line'],
   study: ['I. The Body\n    A. One life\n    B. Many members\nII. The Spirit', 'ga, a question, Enter, an answer, Ctrl-J · Esc, go, j, ga · gA for a study note · gy then h'],
   files: ['# Morning meeting\nI. Grace — Eph. 1:7', 'gl, n for a new note · gl, r or m · gl, Space, Space, d, then t and Enter'],
-  share: ['# Grace\nI. Grace — Eph. 1:7\n    A personal comment\nII. Faith — Rom. 10:17', 'gy then p, v and o, and compare them · change the note, then gy again'],
+  share: ['# Grace\nI. Grace — Eph. 1:7\n    A personal comment\nII. Faith — Rom. 10:17', 'gy then h, p, v and o, and compare them · change the note, then gy again'],
   theme: ['# Morning meeting\nI. Grace — Eph. 1:7\n    A comment\nII. Faith', ':theme, j, j, Enter · :theme, n, a name, change a color, :q · :theme sepia · Aa'],
   mac: ['# Morning meeting\nI. Grace\nII. Faith', 'Click the controls in any order, and type in the note between them'],
   tools: ['# Morning meeting\nI. Grace', 'jot ls · jot ls grace · jot romans · jot idea call Sam · jot import talk.docx campus · jot trash'],

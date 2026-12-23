@@ -10,6 +10,7 @@
 # jot import FILE  make notes from an outline: PDF (scans too), Word or text
 # jot find         quotes to look up later (Find: lines), in all notes
 # jot pdf NAME     a note, or a whole folder, as a PDF for printing (--verses, --outline)
+# jot html NAME    the same as a web page (HTML file)
 # jot trash        deleted notes: bring them back, or remove them now
 # jot folder       show the notes folder in Finder
 # jot backup       back up now (it also happens by itself)
@@ -63,6 +64,7 @@ case ${1-} in
     grep -rqi --include='*.md' --exclude-dir='.*' '^[[:space:]]*find:' "$notes" || { echo "jot: no quotes left to find"; exit; }
     list=3; set -- ;;
   pdf) shift; JOT_NOTES=$notes exec node "$root/bin/pdf.mjs" "$@" ;;
+  html) shift; JOT_NOTES=$notes exec node "$root/bin/pdf.mjs" --html "$@" ;;
   folder) exec open "$notes" ;;
   backup) "$root/bin/backup" && echo "jot: backed up" ; exit ;;
   import) shift; JOT_NOTES=$notes exec node "$root/bin/import.mjs" "$@" ;;

@@ -1827,23 +1827,26 @@ function! s:Share() abort
     return
   endif
   echo 'Share this note:  c  copy, formatted    ' . (s:IsStudy() ? 'p  PDF    h  handout, questions only'
-        \ : 'p  PDF    v  PDF with the verses    o  PDF, outline only') . '    (Esc) '
+        \ : 'h  HTML    p  PDF    v  PDF with verses    o  PDF, outline only') . '    (Esc) '
   let l:key = nr2char(getchar())
   redraw
   if l:key ==? 'h' && s:IsStudy()
     call s:Handout()
     return
-  elseif l:key !~? (s:IsStudy() ? '^[cp]$' : '^[cpvo]$')
+  elseif l:key !~? (s:IsStudy() ? '^[cp]$' : '^[chpvo]$')
     echo ''
     return
   endif
   let l:title = s:Title(expand('%:p'), getline(1, '$'))
-  echo l:key ==? 'c' ? 'copying…' : 'making the PDF…'
+  let l:name = l:title ==# '(no title)' ? expand('%:t:r') : l:title
+  echo l:key ==? 'c' ? 'copying…' : l:key ==? 'h' ? 'making the HTML…' : 'making the PDF…'
   if l:key ==? 'c'
     call s:Send({'share': {'kind': 'copy', 'lines': getline(1, '$')}})
+  elseif l:key ==? 'h'
+    call s:Send({'html': {'lines': getline(1, '$'), 'title': expand('%:t:r'), 'name': l:name}})
   else
     call s:Send({'pdf': {'lines': getline(1, '$'), 'title': s:IsStudy() ? '' : expand('%:t:r'), 'verses': l:key ==? 'v', 'notes': l:key !=? 'o',
-          \ 'name': l:title ==# '(no title)' ? expand('%:t:r') : l:title}})
+          \ 'name': l:name}})
   endif
 endfunction
 
@@ -2533,7 +2536,7 @@ augroup END
 " Keep in step with the maps in s:SetupFolds().
 let s:help = [
       \ 'NORMAL MODE',
-      \ '  gd       date and time at the top       gy  share, print: PDF',
+      \ '  gd       date and time at the top       gy  share: copy, HTML, PDF',
       \ '  gs       speaker: name or initials (rk)   gS  new one from here',
       \ '  go       study session for this note      ga  ask about this point',
       \ '  gh       hymns: 499 1159, or words from the title',

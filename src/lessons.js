@@ -230,15 +230,16 @@ export const lessons = [
   },
   {
     id: 'share', title: 'Copy, print and share',
-    intro: 'Use gy in normal mode, then choose an output. PDF files go to Downloads. Nothing in this practice window writes a file or changes your clipboard.',
+    intro: 'Use gy in normal mode, then choose an output. HTML and PDF files go to Downloads. Nothing in this practice window writes a file or changes your clipboard.',
     start: 'I. Grace — Eph. 1:7\n    A personal comment',
     steps: [
-      ['gy', 'Open sharing options.', 'c   Formatted copy\np   PDF     v   With verses     o   Outline only'],
+      ['gy', 'Open sharing options.', 'c   Formatted copy     h   HTML\np   PDF     v   With verses     o   Outline only'],
       ['o', 'Choose the outline without your comments.', 'PDF PREVIEW\nI. Grace — Eph. 1:7'],
     ],
     keys: [
       ['gy', 'Open the sharing menu in normal mode. Press Esc to cancel.'],
       ['gy then c', 'Copy formatted text for mail or another app. A plain text version is included.'],
+      ['gy then h', 'Save the note as a web page (an HTML file).'],
       ['gy then p', 'Save a PDF with your notes. PDF generation requires Chrome, Edge or Brave.'],
       ['gy then v', 'Include verse text under each point. Comparison references marked cf. and verses already quoted are skipped.'],
       ['gy then o', 'Print only the outline. This is independent of the gO reading view.'],
@@ -298,6 +299,7 @@ export const lessons = [
       ['jot find · jot trash · jot backup', 'Visit deferred quote searches, recover deleted notes or run a backup now.'],
       ['jot import FILE', 'Import PDF, Word, RTF, HTML or text. Omit FILE for clipboard text. Check scans and numbering. Use --dry to preview, --verses to keep quotations or -y to skip confirmation.'],
       ['jot pdf NAME', 'Export a note or folder. Add --verses or --outline for alternate layouts.'],
+      ['jot html NAME', 'Save a note or folder as one HTML file.'],
       ['jot phone · jot phone off', 'Set up phone access through Tailscale or stop it. On the phone use the folder buttons, writing toolbar and ••• menu to move or delete. Offline changes sync on reconnection.'],
     ],
   },

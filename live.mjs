@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { noteRefs, fetchVerses, searchVerseText, setLoader } from './src/bible.js';
 import { searchLibrary } from './library.mjs';
 import { findHymns, hymnOnLine } from './hymn-search.mjs';
-import { share, pdf } from './share.mjs';
+import { share, html, pdf } from './share.mjs';
 import { findVolumes, readFind, searchFields } from './volumes.mjs';
 import { escHtml } from './src/render.js';
 
@@ -112,6 +112,11 @@ createInterface({ input: process.stdin }).on('line', (l) => {
   if (msg.pdf) {
     const { lines, title, name, verses, notes } = msg.pdf;
     pdf([{ lines, title }], name, { verses: !!verses, notes: !!notes }).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
+    return;
+  }
+  if (msg.html) {
+    const { lines, title, name } = msg.html;
+    html([{ lines, title }], name).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
     return;
   }
   if (msg.volumes !== undefined) {

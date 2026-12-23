@@ -54,3 +54,13 @@ test('a left-margin note affects one paragraph and hides its marker in exports',
   assert.match(plain(lines), /\nAt the margin\n   After/);
   assert.equal(render(['```', '< literal', '```'])[1].html, '&lt; literal');
 });
+
+test('an HTML file holds every note, names the untitled ones and leaves out Find lines', async () => {
+  const { webPage } = await import('../share.mjs');
+  const out = webPage([{ lines: ['# Grace', 'I. One', 'Find: a quote'], title: 'grace' }, { lines: ['I. Two <b>'], title: 'faith' }, { lines: ['I. Three'], title: '2026-01-02-030405' }], 'A & B');
+  assert.match(out, /<title>A &amp; B<\/title>/);
+  assert.equal(out.match(/<hr>/g).length, 2);
+  assert.match(out, /font-weight:bold">faith<\/p>/);
+  assert.match(out, /Two &lt;b&gt;/);
+  assert.doesNotMatch(out, /Find:|a quote|>grace<|2026-01-02/);
+});

@@ -143,8 +143,10 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #sync::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:#30bd61; }
   .phone #sync:is(.off,.working)::before { background:var(--accent); }
   .phone #look, .phone #readingStyle { font-size:17px; letter-spacing:-.07em; }
-  .phone .search { position:relative; padding:0 var(--gutter); }
-  .phone .search .glyph { color:var(--secondary); position:absolute; z-index:1; top:12px; left:calc(15px + var(--gutter)); }
+  .phone .finder { display:flex; align-items:center; gap:6px; padding:0 var(--gutter); flex:none; }
+  .phone .search { position:relative; flex:1; min-width:0; }
+  .phone #select { flex:none; color:var(--accent); font-size:16px; padding:0 6px; }
+  .phone .search .glyph { color:var(--secondary); position:absolute; z-index:1; top:12px; left:15px; }
   .phone #find { margin:0; width:100%; border-radius:23px; padding:0 15px 0 43px; height:45px; font-size:17px; letter-spacing:-.02em; }
   .phone input::placeholder,.phone textarea::placeholder { color:var(--secondary); opacity:1; }
   .phone #find:focus { box-shadow:var(--depth),0 0 0 2px var(--ref); }
@@ -155,11 +157,37 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #list { padding:0 var(--gutter) calc(72px + var(--foot)); scrollbar-width:thin; }
   .phone .row { position:relative; padding:14px; border:0; background:color-mix(in srgb,var(--panel) 66%,transparent); }
   .phone .row:first-child { border-top-left-radius:24px; border-top-right-radius:24px; }
-  .phone .row:last-child { border-bottom-left-radius:24px; border-bottom-right-radius:24px; }
+  .phone .row:is(:last-child,:has(+ .none)) { border-bottom-left-radius:24px; border-bottom-right-radius:24px; }
   .phone .row + .row::before { content:''; position:absolute; top:0; right:0; left:16px; height:1px; background:var(--line); transform:scaleY(.55); }
   .phone .row:has(.excerpt) { display:flex; align-items:center; gap:12px; }
   .phone .row:has(.excerpt)::before { left:52px; }
   .phone .row:active { background:var(--tint); transform:scale(.988); }
+  /* swiped aside: the buttons hang beside the row and come along with it */
+  .phone #list { overflow-x:hidden; overflow-x:clip; }
+  .phone .row.sliding, .phone .row.sliding:active { background:var(--panel); }
+  .phone .row.sliding { border-radius:0; }
+  .phone .slot { position:absolute; top:0; bottom:0; display:flex; }
+  .phone .slot.right { left:100%; }
+  .phone .slot.left { right:100%; }
+  .phone .slot button { width:74px; padding:0; border-radius:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; font:600 12px/1.2 var(--ui); letter-spacing:0; color:#fff; background:#6c6f78; }
+  .phone .slot button.go { background:#a86400; }
+  .phone .slot button.move { background:#2f6fd0; }
+  .phone .slot button.danger { background:#c93a30; }
+  .phone .slot button:active { transform:none; filter:brightness(.88); }
+  .phone .slot .glyph { width:21px; height:21px; }
+  /* choosing several */
+  .phone .choosing h1 { font-size:26px; line-height:40px; white-space:nowrap; }
+  .phone .choosing #sync { display:none; }
+  .phone .choosing .doc-symbol .glyph { display:none; }
+  .phone .choosing .doc-symbol::before { content:''; box-sizing:border-box; width:25px; height:25px; border-radius:50%; border:1.5px solid var(--dim); font:700 15px/25px var(--ui); text-align:center; }
+  .phone .choosing .on .doc-symbol::before { content:'✓'; border:0; background:var(--accent); color:var(--on-accent); }
+  .phone .choosing .row.on { background:var(--tint); }
+  .phone .choosing .row > .glyph { visibility:hidden; }
+  .phone #acts { flex:1; display:flex; border-radius:40px; padding:4px; }
+  .phone #acts button { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; min-width:0; min-height:52px; padding:0; background:transparent; font:550 11px/1.15 var(--ui); }
+  .phone #acts button .glyph { width:22px; height:22px; }
+  .phone #acts button.danger:enabled { color:#e5675b; }
+  :root:is([data-theme=light],[data-theme=sepia]) .phone #acts button.danger:enabled { color:#c02f25; }
   .phone .doc-symbol { display:flex; color:var(--accent); }
   .phone .doc-symbol .glyph { width:25px; height:25px; stroke-width:1.55; }
   .phone .row > .glyph { width:15px; height:15px; color:var(--secondary); opacity:.75; stroke-width:2.5; }

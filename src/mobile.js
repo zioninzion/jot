@@ -39,6 +39,85 @@ export function gestures(el, { hold, swipe, double }) {
   });
 }
 
+/** Rows that slide aside for buttons. sides(row) gives { left, right }: lists of { label, icon, cls, run };
+ *  a swipe to the right uncovers the left ones. Falsy: this row stays put */
+export function swipeRows(el, sides) {
+  let drag, shown, suppress = 0;
+  const slide = (row, x) => { row.style.transform = x ? `translateX(${x}px)` : ''; };
+  function shut() {
+    const row = shown; shown = null;
+    if (!row) return;
+    slide(row, 0); row.classList.remove('sliding');
+    setTimeout(() => { if (shown !== row && drag?.row !== row) row.querySelectorAll('.slot').forEach(s => s.remove()); }, 260);
+  }
+  function fill(row, lists) {
+    row.querySelectorAll('.slot').forEach(s => s.remove());
+    const width = {};
+    for (const side of ['left', 'right']) {
+      const list = lists[side] || [], slot = document.createElement('div');
+      width[side] = list.length * 74;
+      if (!list.length) continue;
+      slot.className = 'slot ' + side;
+      for (const a of list) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = a.cls || ''; b.innerHTML = a.icon + escHtml(a.label);
+        b.onclick = e => { e.stopPropagation(); shut(); a.run(); };
+        slot.append(b);
+      }
+      row.append(slot);
+    }
+    return width;
+  }
+  el.addEventListener('pointerdown', e => {
+    drag = null; suppress = 0;
+    if (!e.isPrimary || e.button !== 0) return;
+    if (shown && !shown.isConnected) shown = null;
+    if (shown && !shown.contains(e.target)) { shut(); suppress = Date.now() + 500; return; }
+    const row = e.target.closest('.row');
+    if (row && (e.target.closest('.slot') || !e.target.closest('button'))) drag = { row, x: e.clientX, y: e.clientY, base: 0, at: 0 };
+  });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { drag = null; return; }
+      if (Math.abs(dx) < 11) return;
+      const lists = sides(drag.row);
+      if (!lists) { drag = null; return; }
+      // already aside: keep its buttons, the finger may be on one of them
+      if (shown === drag.row) drag.base = drag.at = shown.offset;
+      else { shut(); drag.row.widths = fill(drag.row, lists); }
+      drag.width = drag.row.widths;
+      drag.on = true; shown = drag.row;
+      drag.row.classList.add('sliding'); drag.row.style.transition = 'none';
+      try { el.setPointerCapture(e.pointerId); } catch { /* the finger is already up */ }
+    }
+    const x = drag.base + dx, most = drag.width[x > 0 ? 'left' : 'right'], over = Math.abs(x) - most;
+    drag.way = e.clientX - (drag.last ?? drag.x); drag.last = e.clientX;
+    drag.at = Math.sign(x) * (over > 0 ? most + (most ? over * .2 : 0) : Math.abs(x));
+    slide(drag.row, drag.at);
+  });
+  function end(e) {
+    const d = drag; drag = null;
+    if (!d?.on) return;
+    suppress = Date.now() + 400;
+    d.row.style.transition = '';
+    const width = d.width[d.at > 0 ? 'left' : 'right'], outward = d.way * d.at >= 0;
+    if (e.type === 'pointercancel' || !width || Math.abs(d.at) < width * (outward ? .3 : .8)) { shown = d.row; return shut(); }
+    shown.offset = Math.sign(d.at) * width;
+    slide(d.row, shown.offset);
+  }
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('scroll', () => { if (!drag?.on) shut(); }, { passive: true });
+  el.addEventListener('click', e => {
+    const late = Date.now() < suppress; // the click that ends a swipe
+    if (!late && (e.target.closest('.slot') || !shown?.contains(e.target))) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!late) shut();
+  }, true);
+}
+
 export function lineEnd(text, n) {
   return text.split('\n', n).join('\n').length;
 }
@@ -102,7 +181,7 @@ export async function offlineFootnotes(q, limit, current) {
 
 export function mobileTour({ sheet, close, save, step = 0 }) {
   const lessons = [
-    ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Hold a note to pin, rename or move it. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
+    ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Swipe a note left to move or delete it, or right to pin it. Hold it for everything else. Tap Select to choose several. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
     ['Read an outline', 'Tap a marker to fold one point. Tap the list icon to jump to a heading, search the note, show only the outline, expand all verses or enter focus mode.', 'I.  Faith', 'I.  Faith   ⋯ 3 lines'],
     ['Make it comfortable', 'Tap Aa in a note for size, spacing, margins and optional vibration. Your phone remembers where you stopped reading.', 'Aa', 'Text size   •   Margins   •   Line spacing'],
     ['Edit in place', 'Double-tap the paragraph below. In your note, swipe right on a point to nest it or left to promote it. Swipe right from the edge to go back.', 'A. Hearing', 'Editing   A. Hearing│', 2],

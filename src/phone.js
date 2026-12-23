@@ -1,7 +1,7 @@
 import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
-import { gestures, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { gestures, swipeRows, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
@@ -238,7 +238,8 @@ addEventListener('popstate', () => { closeSheet(); if (writing) finish(); show('
 document.querySelector('.back').onclick = () => { if (history.state?.open) history.back(); else show('home'); };
 
 /* ── the list ── */
-function drawList() {
+function drawList() { drawRows(); drawChosen(); }
+function drawRows() {
   const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, words = q.toLowerCase().split(/\s+/).filter(Boolean);
   drawFolders();
   if (folder === null) return drawBin();
@@ -267,7 +268,7 @@ function drawList() {
 
   }
   if (collection && !rows.length && !q) {
-    $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Hold a note and choose Pin note to keep it here.' : 'Open a note to see it here.') + '</div>';
+    $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
   const bare = folder && !q && !rows.length && !folders().some((d) => d.startsWith(folder + '/'));
@@ -275,10 +276,110 @@ function drawList() {
   if (bare) $('#rmdir').onclick = () => { if (dirs.includes(folder)) queue({ op: 'rmdir', path: folder }); dirs = dirs.filter((d) => d !== folder); if (made === folder) made = ''; folder = ''; drawList(); };
 }
 $('#find').oninput = drawList;
-$('#list').onclick = (e) => { const r = e.target.closest('.row'); if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
+$('#list').onclick = (e) => { const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
   go(r.dataset.path);
   if (r.dataset.question) ask({ block: +r.dataset.question });
 } };
+
+/* ── several notes at once ── */
+let choosing = false;
+const chosen = new Set(); // paths, or ids in the trash
+const keyOf = (row) => row.dataset.path || row.dataset.bin;
+const rowsNow = () => [...$('#list').querySelectorAll('.row')];
+function choose1(row) {
+  choosing = true; chosen.clear();
+  if (row) chosen.add(keyOf(row));
+  drawChosen();
+}
+function doneChoosing() { choosing = false; chosen.clear(); drawChosen(); }
+function pickRow(row) { const k = keyOf(row); if (!chosen.delete(k)) chosen.add(k); buzz(); drawChosen(); }
+/** Ticks, title and buttons. What is no longer in the list is not chosen any more */
+function drawChosen() {
+  const rows = rowsNow(), all = rows.map(keyOf), can = collection !== 'Questions' || folder === null;
+  if (!can) choosing = false;
+  for (const k of chosen) if (!choosing || !all.includes(k)) chosen.delete(k);
+  const n = chosen.size;
+  $('#home').classList.toggle('choosing', choosing);
+  for (const row of rows) {
+    const on = chosen.has(keyOf(row));
+    row.classList.toggle('on', on);
+    row.setAttribute('role', choosing ? 'checkbox' : 'button');
+    if (choosing) row.setAttribute('aria-checked', on); else row.removeAttribute('aria-checked');
+  }
+  $('#home h1').textContent = choosing ? (n ? `${n} selected` : 'Select notes') : 'Jot';
+  $('#select').textContent = choosing ? 'Done' : 'Select';
+  $('#select').hidden = !choosing && (!can || !rows.length);
+  $('#views').hidden = $('#new').hidden = choosing;
+  $('#acts').hidden = !choosing;
+  if (!choosing) return;
+  const full = n > 0 && n === rows.length, pinned = n > 0 && [...chosen].every((p) => look.pins.includes(p));
+  const acts = [['all', 'check', full ? 'None' : 'All'], ...(folder === null ? [['back', 'undo', 'Restore'], ['gone', 'trash', 'Delete']]
+    : [['pin', 'pin', pinned ? 'Unpin' : 'Pin'], ['move', 'folder', 'Move'], ['share', 'share', 'Share'], ['trash', 'trash', 'Trash']])];
+  $('#acts').innerHTML = acts.map(([k, i, t]) => `<button type="button" data-act="${k}"${k === 'all' ? (rows.length ? '' : ' disabled') : n ? '' : ' disabled'}${/^(gone|trash)$/.test(k) ? ' class="danger"' : ''}>${icon(i)}${t}</button>`).join('');
+}
+$('#select').onclick = () => { if (choosing) doneChoosing(); else choose1(); };
+const count = (n) => `${n} note${n === 1 ? '' : 's'}`;
+$('#acts').onclick = (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act, list = [...chosen];
+  if (!act) return;
+  buzz();
+  if (act === 'all') {
+    const all = rowsNow().map(keyOf), full = chosen.size === all.length;
+    chosen.clear(); if (!full) all.forEach((k) => chosen.add(k));
+    return drawChosen();
+  }
+  if (act === 'pin') { pin(list, !list.every((p) => look.pins.includes(p))); return doneChoosing(); }
+  if (act === 'move') return moveMany(list);
+  if (act === 'share') return shareMany(list);
+  if (act === 'trash') return sheet(`Move ${count(list.length)} to Trash?`, '<p>You can restore them from Trash for 30 days. A study note goes with its message.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Move to Trash</button></div>', () => {
+    messagesFirst(list).forEach((p) => { if (notes.has(p)) discard(p); });
+    doneChoosing(); drawList(); say(`${count(list.length)} in the trash for 30 days`);
+  });
+  const items = trashed().filter((t) => chosen.has(String(t.id)));
+  if (act === 'gone') return sure(`Delete ${count(items.length)} for good?`, items, doneChoosing);
+  const back = items.filter(restore);
+  doneChoosing(); drawList();
+  say(back.length < items.length ? 'Some are just being deleted; try again in a moment' : restored(back));
+};
+function pin(paths, on) {
+  look.pins = [...look.pins.filter((p) => !paths.includes(p)), ...(on ? paths : [])];
+  prefs(); if (!open) drawList();
+  say((on ? 'Pinned' : 'Unpinned') + (paths.length > 1 ? ` ${count(paths.length)}` : ''));
+}
+// a message takes its study note along, so that one may be gone when its turn comes
+const messagesFirst = (list) => [...list].sort((a, b) => isStudy(a) - isStudy(b));
+function moveMany(list) {
+  const files = list.filter((p) => !isStudy(p));
+  if (!files.length) return say('A study note moves with its message');
+  moveSheet(files, (dir) => {
+    const errors = files.map((p) => place(p, dir)).filter(Boolean);
+    prefs(); doneChoosing(); drawList();
+    const n = files.length - errors.length;
+    say(errors.length ? `${n} of ${files.length} moved. ${errors[0]}` : `${count(n)} moved${dir ? ` to ${dir}` : ' out of their folders'}`);
+  });
+}
+function shareMany(list) {
+  const order = rowsNow().map(keyOf).filter((p) => list.includes(p));
+  const title = order.length === 1 ? ed.titleOf(order[0], textOf(order[0])).title : folder || 'Notes';
+  const items = order.map((p) => ({ lines: linesOf(p), title: p.split('/').pop().replace(/\.md$/, '') }));
+  sendFile(new File([webPage(items, title)], title.replace(/[/\\:]/g, '-').slice(0, 80) + '.html', { type: 'text/html' }))
+    .then(doneChoosing, (e) => { if (e.name !== 'AbortError') say('Sharing unavailable'); });
+}
+swipeRows($('#list'), (row) => {
+  if (choosing || row.dataset.question || collection === 'Questions' && folder !== null) return null;
+  const select = { label: 'Select', icon: icon('check'), run: () => choose1(row) };
+  if (row.dataset.bin) {
+    const t = trashed().find((x) => String(x.id) === row.dataset.bin);
+    return t && { left: [select], right: [
+      { label: 'Restore', icon: icon('undo'), cls: 'go', run: () => bringBack(t) },
+      { label: 'Delete', icon: icon('trash'), cls: 'danger', run: () => sure('Delete this note for good?', [t]) }] };
+  }
+  const path = row.dataset.path, pinned = look.pins.includes(path);
+  return { left: [{ label: pinned ? 'Unpin' : 'Pin', icon: icon('pin'), cls: 'go', run: () => pin([path], !pinned) }, select], right: [
+    { label: 'More', icon: icon('settings'), run: () => noteMenu(path) },
+    ...(isStudy(path) ? [] : [{ label: 'Move', icon: icon('folder'), cls: 'move', run: () => moveSheet([path], (d) => moveTo(path, d)) }]),
+    { label: 'Trash', icon: icon('trash'), cls: 'danger', run: () => remove(path) }] };
+});
 
 const two = (n) => String(n).padStart(2, '0');
 const day = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
@@ -286,6 +387,7 @@ const clock = (d = new Date()) => `${d.getHours() % 12 || 12}:${two(d.getMinutes
 const now = (d = new Date()) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${clock(d)}`;
 
 $('#new').onclick = () => {
+  doneChoosing();
   const d = new Date();
   if (folder === null) folder = '';
   open = `${folder ? folder + '/' : ''}${day(d)}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.md`;
@@ -361,22 +463,23 @@ function queue(op) {
 const withStudy = (path) => [path, ...(isStudy(path) ? [] : [studyOf(path)])].filter((p) => notes.has(p));
 
 $('#more').onclick = () => noteMenu(open);
-function moveSheet(path) {
-  const at = dirOf(path);
+function moveSheet(paths, move) {
+  const at = paths.every((p) => dirOf(p) === dirOf(paths[0])) ? dirOf(paths[0]) : null;
   sheet('Move to', `<div class="fields">${['', ...folders()].map((d) => `<div class="pick${d === at ? ' on' : ''}" data-d="${escHtml(d)}">${d ? escHtml(d) : 'No folder'}</div>`).join('')}</div><div class="buttons"><button type="button" data-close>Cancel</button><button type="button" data-new>+ Folder</button></div>`);
   form.onclick = (e) => {
     const d = e.target.closest('[data-d]');
-    if (d) { closeSheet(); moveTo(path, d.dataset.d); }
-    if (e.target.closest('[data-new]')) newFolder((x) => moveTo(path, x));
+    if (d) { closeSheet(); move(d.dataset.d); }
+    if (e.target.closest('[data-new]')) newFolder(move);
   };
 }
-function moveTo(path, dir, name = path.split('/').pop()) {
+/** Moves or renames a note with its study note; returns what stands in the way, if anything */
+function place(path, dir, name = path.split('/').pop()) {
   const target = (dir ? dir + '/' : '') + name;
   const files = withStudy(path), to = p => p === path ? target : studyOf(target);
   if (target === path) return;
-  if (target.length > 390 || isStudy(target)) return say('Choose a shorter name without .study');
-  if (notes.has(studyOf(target))) return say('That name already has a study note');
-  if (files.some((p) => notes.has(to(p)))) return say('There is already a note with that name there');
+  if (target.length > 390 || isStudy(target)) return 'Choose a shorter name without .study';
+  if (notes.has(studyOf(target))) return 'That name already has a study note';
+  if (files.some((p) => notes.has(to(p)))) return 'There is already a note with that name there';
   const names = {};
   for (const p of files) {
     const n = { ...notes.get(p), path: to(p) };
@@ -387,12 +490,19 @@ function moveTo(path, dir, name = path.split('/').pop()) {
     notes.set(n.path, n); save('notes', { ...n });
   }
   queue({ op: 'move', path, to: to(path), names });
-  prefs(); save('kv', versions, 'versions');
+  save('kv', versions, 'versions');
+}
+function moveTo(path, dir, name = path.split('/').pop()) {
+  const target = (dir ? dir + '/' : '') + name;
+  if (target === path) return;
+  const error = place(path, dir, name);
+  if (error) return say(error);
+  prefs();
   if (open === path) { open = target; history.replaceState({ open }, ''); drawNote(); }
   else drawList();
   say(dirOf(path) === dir ? 'Renamed' : dir ? `Moved to ${dir}` : 'Moved out of its folder');
 }
-function remove(path) {
+function discard(path) {
   const files = withStudy(path).map((p) => { const n = notes.get(p); return { path: p, base: n.base, ...(n.dirty ? { text: n.text } : {}), kept: n.text, time: n.time }; });
   const start = textOf(path).slice(0, 3000);
   for (const { path: key } of files) {
@@ -402,23 +512,40 @@ function remove(path) {
   prefs(); save('kv', versions, 'versions');
   for (const f of files) { notes.delete(f.path); drop('notes', f.path); }
   queue({ op: 'delete', path, files, show: start });
+}
+function remove(path) {
+  discard(path);
   say('In the trash for 30 days');
   if (history.state?.open) history.back(); else show('home');
 }
 
 function drawBin() {
   const all = trashed();
-  $('#list').innerHTML = all.map((t) => `<div class="row" data-bin="${escHtml(t.id)}"><b>${escHtml(ed.titleOf(t.path, t.text).title)}</b><span>${escHtml(dirOf(t.path) ? dirOf(t.path) + '/ ' : '')}${t.left} day${t.left === 1 ? '' : 's'} left${t.study ? ' · with its study note' : ''}</span></div>`).join('')
+  $('#list').innerHTML = all.map((t) => `<div class="row" data-bin="${escHtml(String(t.id))}" role="button" tabindex="0"><div class="doc-symbol">${icon('note')}</div><div class="excerpt"><b>${escHtml(ed.titleOf(t.path, t.text).title)}</b><span>${escHtml(dirOf(t.path) ? dirOf(t.path) + '/ ' : '')}${t.left} day${t.left === 1 ? '' : 's'} left${t.study ? ' · with its study note' : ''}</span></div>${icon('chevron')}</div>`).join('')
     + (all.length ? '<div class="none">Notes here are deleted for good when their days run out.<br><br><button type="button" id="empty">Empty the trash</button></div>' : '<div class="none">The trash is empty. Deleted notes stay here for 30 days.</div>');
   if (all.length) $('#empty').onclick = () => sure(`Delete ${all.length === 1 ? 'this note' : `all ${all.length} notes`} for good?`, all);
 }
 /** Deletes that the Mac has not done yet cannot be removed for good until it has */
-function sure(title, items) {
+function sure(title, items, after) {
   if (items.some((t) => t.op)) { syncSoon(100); return say('Wait for the next sync with your Mac, then try again'); }
-  sheet(title, '<p>This cannot be undone.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Delete for good</button></div>', () => { queue({ op: 'remove', ids: items.map((t) => t.id) }); drawList(); });
+  sheet(title, '<p>This cannot be undone.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Delete for good</button></div>', () => { queue({ op: 'remove', ids: items.map((t) => t.id) }); after?.(); drawList(); });
+}
+function restore(t) {
+  if (t.op) {
+    if (!ops.includes(t.op) || flying.has(t.op.key)) return false;
+    ops = ops.filter((o) => o !== t.op); save('kv', ops, 'ops');
+    for (const f of t.op.files) { const n = { path: f.path, text: f.kept, base: f.base, dirty: f.text !== undefined, time: f.time }; notes.set(f.path, n); save('notes', { ...n }); }
+    syncSoon(100);
+  } else queue({ op: 'restore', id: t.id });
+  return true;
+}
+const restored = (list) => (failed && list.some((t) => !t.op) ? (list.length > 1 ? 'They come' : 'It comes') + ' back at the next sync' : 'Restored');
+function bringBack(t) {
+  if (!restore(t)) return say('It is just being deleted; try again in a moment');
+  say(restored([t])); drawList();
 }
 function binSheet(id) {
-  const t = trashed().find((x) => x.id === id);
+  const t = trashed().find((x) => String(x.id) === id);
   if (!t) return;
   sheet(ed.titleOf(t.path, t.text).title, '<div class="fields words"></div><div class="buttons"><button type="button" data-do="gone" class="danger">Delete for good</button><button type="button" data-do="back" class="main">Restore</button></div>');
   form.querySelector('.words').textContent = t.text;
@@ -427,14 +554,7 @@ function binSheet(id) {
     if (!what) return;
     closeSheet();
     if (what === 'gone') return sure('Delete this note for good?', [t]);
-    if (t.op) {
-      if (!ops.includes(t.op) || flying.has(t.op.key)) return say('It is just being deleted; try again in a moment');
-      ops = ops.filter((o) => o !== t.op); save('kv', ops, 'ops');
-      for (const f of t.op.files) { const n = { path: f.path, text: f.kept, base: f.base, dirty: f.text !== undefined, time: f.time }; notes.set(f.path, n); save('notes', { ...n }); }
-      syncSoon(100);
-    } else queue({ op: 'restore', id: t.id });
-    say(failed && !t.op ? 'It comes back at the next sync' : 'Restored');
-    drawList();
+    bringBack(t);
   };
 }
 
@@ -802,6 +922,7 @@ function sheet(title, html, submit, cancel) {
     if (submit?.(current) !== false && current === form) closeSheet();
   };
   $('#sheet').hidden = false;
+  held = touching;
   for (const screen of document.querySelectorAll('body > section')) screen.inert = true;
   form.setAttribute('role', 'dialog');
   form.setAttribute('aria-modal', 'true');
@@ -836,6 +957,11 @@ function closeSheet() {
 }
 function cancelSheet() { const c = onCancel; closeSheet(); c?.(); }
 $('#sheet').onclick = (e) => { if (e.target === $('#sheet')) cancelSheet(); };
+// Holding a note opens its menu under the finger: lifting it must not press what is there
+let touching = false, held = false;
+document.addEventListener('pointerdown', () => { touching = true; held = false; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { touching = false; }, true);
+$('#sheet').addEventListener('click', (e) => { if (held && e.detail) { e.preventDefault(); e.stopPropagation(); } held = false; }, true);
 
 // A menu always closes before the selected action can open a new sheet.
 function menu(title, entries, cancel) {
@@ -845,7 +971,7 @@ function menu(title, entries, cancel) {
     '</div><button type="button" data-close>Cancel</button>', undefined, cancel);
   for (const button of panel.querySelectorAll('[data-action]')) {
     const label = button.textContent;
-    const symbol = [['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
+    const symbol = [['check','^Select'],['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
     if (label === 'Move to Trash') button.classList.add('danger');
     if (symbol) button.insertAdjacentHTML('afterbegin', icon(symbol[0]));
   }
@@ -1022,7 +1148,7 @@ gestures(doc, {
 gestures($('#list'), {
   hold(target) {
     const path = target.closest('[data-path]')?.dataset.path;
-    if (!path) return false;
+    if (!path || choosing) return false;
     buzz(); noteMenu(path); return true;
   },
 });
@@ -1045,12 +1171,10 @@ function noteMenu(path) {
   if (!notes.has(path)) return;
   const pinned = look.pins.includes(path);
   menu(ed.titleOf(path, textOf(path)).title, [
-    [pinned ? 'Unpin' : 'Pin note', () => {
-      look.pins = pinned ? look.pins.filter(p => p !== path) : [...look.pins,path];
-      prefs(); if (!open) drawList(); else say(pinned ? 'Unpinned' : 'Pinned');
-    }],
+    !open && collection !== 'Questions' && ['Select notes', () => choose1(rowsNow().find(r => keyOf(r) === path))],
+    [pinned ? 'Unpin' : 'Pin note', () => pin([path], !pinned)],
     !isStudy(path) && ['Rename', () => renameNote(path)],
-    !isStudy(path) && ['Move to a folder', () => moveSheet(path)],
+    !isStudy(path) && ['Move to a folder', () => moveSheet([path], d => moveTo(path, d))],
     ['Version history', () => historySheet(path)],
     ['Share or export', () => shareSheet(path)],
     open && ['Find in note', () => navigate(true)],
@@ -1221,6 +1345,7 @@ document.addEventListener('keydown', e => {
     if (key === 'Cmd-z' || key === 'Ctrl-Z') return action(click(e.shiftKey ? '#redo' : '#undo'));
     return;
   }
+  if (key === 'Escape' && choosing) return action(doneChoosing);
   if (key === 'Cmd-n') return action(click('#new'));
   if (!open || e.target.closest('input,textarea')) return;
   if (!prefix && ['g','z'].includes(key)) {

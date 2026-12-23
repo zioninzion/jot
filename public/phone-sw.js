@@ -20,8 +20,15 @@ async function fill() {
 self.addEventListener('message', (e) => {
   if (e.data === 'fill') e.waitUntil((filling ||= fill().catch(() => {}).finally(() => { filling = null; })));
 });
+/** The page itself: the newest one when the Mac answers soon, else the one kept here */
+async function page(request, path) {
+  const kept = await caches.match(path);
+  if (!kept) return fetch(request);
+  const fresh = fetch(request).then((r) => (r.ok ? r : kept), () => kept);
+  return Promise.race([fresh, new Promise((done) => setTimeout(done, 1500, kept))]);
+}
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
-  e.respondWith(caches.match(u.pathname).then((hit) => hit || fetch(e.request)));
+  e.respondWith(e.request.mode === 'navigate' ? page(e.request, u.pathname) : caches.match(u.pathname).then((hit) => hit || fetch(e.request)));
 });

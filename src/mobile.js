@@ -118,6 +118,62 @@ export function swipeRows(el, sides) {
   }, true);
 }
 
+/** Hold a row, then drag up or down over the others: over(first row, row now). Lifted without a drag: tap(row).
+ *  Near the top or bottom the list scrolls along */
+export function holdRows(el, { can, tap, start, over }) {
+  let down, timer, held, on, y = 0, last, frame, suppress = 0;
+  const rows = () => [...el.querySelectorAll('.row')];
+  function stop() {
+    clearTimeout(timer); cancelAnimationFrame(frame);
+    held?.classList.remove('held');
+    down = held = on = last = null;
+  }
+  function reach() {
+    const list = rows(), box = el.getBoundingClientRect(), at = Math.max(box.top + 1, Math.min(box.bottom - 1, y));
+    let i = list.findIndex(r => r.getBoundingClientRect().bottom > at);
+    if (i < 0) i = list.length - 1;
+    if (list[i] && i !== last) { last = i; over(list[i]); }
+  }
+  function roll() {
+    const box = el.getBoundingClientRect(), up = box.top + 60 - y, dn = y - (box.bottom - 130);
+    const by = up > 0 ? -Math.min(12, 2 + up / 6) : dn > 0 ? Math.min(12, 2 + dn / 8) : 0;
+    if (by) { el.scrollTop += by; reach(); }
+    frame = requestAnimationFrame(roll);
+  }
+  el.addEventListener('pointerdown', e => {
+    stop();
+    const row = e.target.closest('.row');
+    if (!e.isPrimary || e.button !== 0 || !row || e.target.closest('a,button,input') || row.classList.contains('sliding') || !can(row)) return;
+    down = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(() => { held = row; row.classList.add('held'); }, 420);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!down) return;
+    const dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y);
+    y = e.clientY;
+    if (on) return reach();
+    if (!held) { if (dx > 10 || dy > 10) stop(); return; }
+    if (dx > 10 && dx > dy) return stop(); // a swipe
+    if (dy <= 10) return;
+    on = true;
+    try { el.setPointerCapture(e.pointerId); } catch { /* the finger is already up */ }
+    start(held); held.classList.remove('held');
+    reach(); roll();
+  });
+  // once held, the finger chooses and does not scroll
+  el.addEventListener('touchmove', e => { if (held && e.cancelable) e.preventDefault(); }, { passive: false });
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerup', () => {
+    const row = held, dragged = on;
+    stop();
+    if (!row) return;
+    suppress = Date.now() + 500;
+    if (!dragged) tap(row);
+  });
+  el.addEventListener('click', e => { if (Date.now() < suppress) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  el.addEventListener('contextmenu', e => { if (e.target.closest('.row')) e.preventDefault(); });
+}
+
 /** While on() holds, a drag up or down scrolls the list it is in or nothing: never the page itself */
 export function holdPage(on) {
   let from, verdict;
@@ -207,7 +263,7 @@ export async function offlineFootnotes(q, limit, current) {
 
 export function mobileTour({ sheet, close, save, step = 0 }) {
   const lessons = [
-    ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Swipe a note left to move or delete it, or right to pin it. Hold it for everything else. Tap Select to choose several. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
+    ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Swipe a note left to move or delete it, or right to pin it. Hold it for everything else, or hold and drag over several to choose them. Tap Select to choose several. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
     ['Read an outline', 'Tap a marker to fold one point. Tap the list icon to jump to a heading, search the note, show only the outline, expand all verses or enter focus mode.', 'I.  Faith', 'I.  Faith   ⋯ 3 lines'],
     ['Make it comfortable', 'Tap Aa in a note for size, spacing, margins and optional vibration. Your phone remembers where you stopped reading.', 'Aa', 'Text size   •   Margins   •   Line spacing'],
     ['Edit in place', 'Double-tap the paragraph below. In your note, swipe right on a point to nest it or left to promote it. Swipe right from the edge to go back.', 'A. Hearing', 'Editing   A. Hearing│', 2],

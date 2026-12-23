@@ -180,6 +180,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone .slot button.danger { background:#c93a30; }
   .phone .slot button:active { transform:none; filter:brightness(.88); }
   .phone .slot .glyph { width:21px; height:21px; }
+  .phone .row.held { background:var(--tint); transform:scale(.988); }
   /* choosing several */
   .phone .choosing h1 { font-size:26px; line-height:40px; white-space:nowrap; }
   .phone .choosing #sync { display:none; }

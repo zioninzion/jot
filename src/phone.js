@@ -1,7 +1,7 @@
 import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
-import { gestures, swipeRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { gestures, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
@@ -156,7 +156,7 @@ function apply(r, sent) {
   speakers = r.speakers; save('kv', speakers, 'speakers');
   if (JSON.stringify(themes) !== JSON.stringify(r.themes)) { themes = r.themes; save('kv', themes, 'themes'); dress(); }
   if (!redraw) return;
-  if (!$('#home').hidden) drawList();
+  if (!$('#home').hidden) drawSoon();
   else if (writing) {
     // take over what came from the Mac unless something was typed meanwhile
     const box = $('#text'), n = notes.get(writing);
@@ -239,6 +239,8 @@ document.querySelector('.back').onclick = () => { if (history.state?.open) histo
 
 /* ── the list ── */
 function drawList() { drawRows(); drawChosen(); }
+/** After a sync: not under a finger that is swiping or choosing */
+function drawSoon() { if (touching) setTimeout(drawSoon, 300); else if (!$('#home').hidden) drawList(); }
 function drawRows() {
   const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, words = q.toLowerCase().split(/\s+/).filter(Boolean);
   drawFolders();
@@ -1175,11 +1177,26 @@ gestures(doc, {
     level(lineNumber(target),dx > 0); return true;
   },
 });
-gestures($('#list'), {
-  hold(target) {
-    const path = target.closest('[data-path]')?.dataset.path;
-    if (!path || choosing) return false;
-    buzz(); noteMenu(path); return true;
+let first, before0, off; // the drag's first note, what was chosen before it, and whether it lets go instead
+holdRows($('#list'), {
+  can: (row) => !row.dataset.question && (collection !== 'Questions' || folder === null),
+  tap(row) {
+    buzz();
+    if (choosing) pickRow(row); else if (row.dataset.bin) binSheet(row.dataset.bin); else noteMenu(row.dataset.path);
+    held = true; // the click of this finger is not for the menu
+  },
+  start(row) {
+    first = keyOf(row); off = choosing && chosen.has(first);
+    if (!choosing) { choosing = true; chosen.clear(); }
+    before0 = new Set(chosen);
+  },
+  over(row) {
+    const keys = rowsNow().map(keyOf), [a, z] = [keys.indexOf(first), keys.indexOf(keyOf(row))].sort((m, n) => m - n);
+    if (a < 0) return;
+    chosen.clear();
+    for (const k of before0) chosen.add(k);
+    for (const k of keys.slice(a, z + 1)) if (off) chosen.delete(k); else chosen.add(k);
+    buzz(); drawChosen();
   },
 });
 

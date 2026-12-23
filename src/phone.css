@@ -167,6 +167,10 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #list { overflow-x:hidden; overflow-x:clip; }
   .phone .row.sliding, .phone .row.sliding:active { background:var(--panel); }
   .phone .row.sliding { border-radius:0; }
+  /* what slides stays inside the row's own place in the list, round corners too */
+  .phone .row:has(> .slot) { --top:0px; --end:0px; clip-path:inset(0 var(--slid,0px) 0 calc(-1 * var(--slid,0px)) round var(--top) var(--top) var(--end) var(--end)); }
+  .phone .row:first-child:has(> .slot) { --top:24px; }
+  .phone .row:is(:last-child,:has(+ .none)):has(> .slot) { --end:24px; }
   .phone .slot { position:absolute; top:0; bottom:0; display:flex; }
   .phone .slot.right { left:100%; }
   .phone .slot.left { right:100%; }

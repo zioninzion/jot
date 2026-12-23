@@ -43,7 +43,7 @@ export function gestures(el, { hold, swipe, double }) {
  *  a swipe to the right uncovers the left ones. Falsy: this row stays put */
 export function swipeRows(el, sides) {
   let drag, shown, suppress = 0;
-  const slide = (row, x) => { row.style.transform = x ? `translateX(${x}px)` : ''; };
+  const slide = (row, x) => { row.style.transform = x ? `translateX(${x}px)` : ''; row.style.setProperty('--slid', x + 'px'); };
   function shut() {
     const row = shown; shown = null;
     if (!row) return;

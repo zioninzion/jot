@@ -54,5 +54,6 @@ export const get = (store, key) => tx(store, 'readonly', (s) => s.get(key));
 export const put = (store, val, key) => tx(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key)));
 export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
 export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
+export const count = (store) => tx(store, 'readonly', (s) => s.count());
 export const putMany = (store, vals) => tx(store, 'readwrite', (s) => { for (const v of vals) s.put(v); });
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

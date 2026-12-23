@@ -152,3 +152,8 @@ body.nostatus .cm-rawline { display: none; }
 .fn summary::-webkit-details-marker { display: none; }
 .fn summary sup { margin-right: 3px; font-size: .75em; }
 .fn p { color: color-mix(in srgb, var(--fg) 85%, var(--dim)); }
+
+/* Hint on an empty page, until there are a few notes. Not in the editor's DOM, where it
+   would upset how the cursor is measured. */
+.newcomer .cm-line:only-child:has(> br:only-child)::after { content: 'Press  i  to write  ·  :tutorial  to learn  ·  :help  for keys'; position: absolute; white-space: pre; pointer-events: none; color: var(--dim); font: 15px/calc(var(--size) * var(--lh)) var(--ui, system-ui, sans-serif); }
+.newcomer[data-mode='insert'] .cm-line:only-child:has(> br:only-child)::after { content: 'Type your note  ·  Esc  when done'; }

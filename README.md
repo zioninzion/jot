@@ -19,6 +19,17 @@ npm start            # → http://localhost:4747   (PORT=… to change)
 
 Setup asks four things, and Enter is always a good answer: whether to download the hymns and the list of ministry volumes, whether you have the Recovery Version as a text file, and which books you own to add for searching. Run it again anytime to add more; `npm run setup -- --check` shows what you have. To do without it, run `npm install` and `npm run build`.
 
+**Which one to use.** The web app and the Mac app do not share notes:
+
+| | Web app: `npm start` | Mac app: `bin/jot app` |
+|---|---|---|
+| Good for | trying jot, or a computer that is not a Mac | keeping your notes on a Mac |
+| Notes are kept | inside that browser; clearing its data deletes them | as files in `~/jot-notes`, with earlier versions |
+| Backup | `:export`, when you run it | by itself, to iCloud Drive if you use it |
+| Vim | built in, with the common keys | your own, with your `.vimrc` |
+
+`bin/jot` alone is the same as the Mac app, with the preview in your browser. Both, and the phone, use `~/jot-notes`.
+
 New to jot or to Vim? Type `:tutorial` in the web app for 16 short lessons, each with a practice note where you can try the shortcuts in any order.
 
 In Chrome, open it and use **⋮ → Cast, save and share → Install page as app** to get a standalone window. After that it works offline. The server is only needed to pick up changes to `~/.abbrev.vim`.

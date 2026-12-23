@@ -4,7 +4,7 @@ import { EditorView, ViewPlugin, Decoration, drawSelection, keymap, hoverTooltip
 import { history, historyField, defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { codeFolding, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
-import { get, put, del, all, uid } from './db.js';
+import { get, put, del, all, uid, count } from './db.js';
 import { forget, keep, recover } from './rescue.js';
 import SAMPLE from '../sample-outline.md?raw';
 import { installCmdline } from './cmdline.js';
@@ -267,11 +267,14 @@ async function maybeDropEmpty() {
   if (cur.saved && !view.state.doc.toString().trim()) { await del('notes', cur.id); await del('kv', 'state:' + cur.id); }
 }
 
+/** Someone with only a few notes gets a hint on an empty page; see .newcomer in style.css */
+const welcomeNew = () => count('notes').then((n) => document.body.classList.toggle('newcomer', n < 3)).catch(() => {});
 function afterLoad() {
   dirty = false; markDirty();
   outlineCollapsed = new Set();
   renderOutline();
   view.focus();
+  welcomeNew();
 }
 
 /* ───────────────────────── outline panel ───────────────────────── */
@@ -1045,6 +1048,7 @@ function boot() {
   });
   view.focus();
   renderOutline();
+  welcomeNew();
   if (location.hash === '#sample') { window.history.replaceState(null, '', location.pathname); openSample(); }
 
   window.addEventListener('keydown', globalKeys, true);

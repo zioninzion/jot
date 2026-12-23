@@ -358,10 +358,96 @@ endfunction
 
 function! JotFold(lnum) abort
   if get(b:, 'jot_fold_tick', -1) != b:changedtick
-    let b:jot_folds = s:Parse(0)[0]
+    let b:jot_folds = get(b:, 'jot_own', 0) ? s:Own()[0] : s:Parse(0)[0]
     let b:jot_fold_tick = b:changedtick
   endif
   return get(b:jot_folds, a:lnum - 1, 0)
+endfunction
+
+" For zn and zN: [fold levels, points that have notes]. Here a fold is one point and its own notes,
+" so the points under it stay in view. In a study note, a question and its answer
+function! s:Own() abort
+  let l:lines = getline(1, '$')
+  let [l:levels, l:ranks, l:fence] = s:Parse(0)
+  let l:study = s:IsStudy()
+  let [l:out, l:starts, l:at, l:blank] = [[], [], 0, 0]
+  for l:i in range(len(l:lines))
+    let l:t = l:lines[l:i]
+    if l:study ? l:t =~# s:block_start : l:ranks[l:i]
+      let l:at = l:t =~# '^\s*#\s' ? 0 : l:i + 1
+      call add(l:out, l:at ? '>1' : 0)
+    elseif !l:at || (l:t =~? s:speaker_line && !l:levels[l:i])
+      let l:at = 0
+      call add(l:out, 0)
+    elseif l:t !~# '\S'
+      call add(l:out, 0)
+    else
+      " blank lines count only between two lines of the same notes
+      for l:j in range(max([l:at, l:blank]), l:i)
+        if l:j < len(l:out)
+          let l:out[l:j] = 1
+        endif
+      endfor
+      call add(l:out, 1)
+      if get(l:starts, -1, 0) != l:at
+        call add(l:starts, l:at)
+      endif
+    endif
+    if l:t =~# '\S'
+      let l:blank = l:i + 1
+    endif
+  endfor
+  return [l:out, l:starts]
+endfunction
+
+" Whole branches (0), or only each point's own notes (1). Everything is open afterwards
+function! s:FoldShape(own) abort
+  if get(b:, 'jot_own', 0) == a:own
+    return
+  endif
+  let b:jot_own = a:own
+  unlet! b:jot_fold_tick
+  let l:view = winsaveview()
+  setlocal foldmethod=manual foldenable foldlevel=99
+  silent! normal! zE
+  setlocal foldmethod=expr
+  call winrestview(l:view)
+endfunction
+
+function! s:FoldBranches(keys) abort
+  call s:FoldShape(0)
+  execute 'normal!' a:keys
+endfunction
+
+" zn: the notes of this point; zN: all notes. Again opens them
+function! s:FoldNotes(all) abort
+  let l:starts = s:Own()[1]
+  let l:line = foldclosed('.') > 0 ? foldclosed('.') : line('.')
+  if !a:all
+    let l:marks = s:Parse(0)[1]
+    let l:study = s:IsStudy()
+    while l:line > 1 && index(l:starts, l:line) < 0 && !(l:study ? getline(l:line) =~# s:block_start : l:marks[l:line - 1]) && getline(l:line) !~? s:speaker_line
+      let l:line -= 1
+    endwhile
+    call filter(l:starts, 'v:val == l:line')
+  endif
+  if empty(l:starts)
+    call s:Warn(a:all ? 'no notes to fold' : 'no notes under this point')
+    return
+  endif
+  call s:FoldShape(1)
+  setlocal foldenable
+  let l:open = filter(copy(l:starts), 'foldclosed(v:val) < 0')
+  for l:n in empty(l:open) ? l:starts : l:open
+    execute l:n . (empty(l:open) ? 'foldopen' : 'foldclose')
+  endfor
+  if foldclosed('.') > 0
+    call cursor(foldclosed('.'), 1)
+    normal! ^
+  endif
+  if empty(s:ClosedFolds())
+    call s:FoldShape(0)
+  endif
 endfunction
 
 function! JotFoldText() abort
@@ -382,6 +468,10 @@ function! s:SetupFolds() abort
     execute l:map '<buffer> <silent> ]] <Cmd>call <SID>Jump(1)<CR>'
     execute l:map '<buffer> <silent> [[ <Cmd>call <SID>Jump(-1)<CR>'
   endfor
+  nnoremap <buffer> <silent> zn <Cmd>call <SID>FoldNotes(0)<CR>
+  nnoremap <buffer> <silent> zN <Cmd>call <SID>FoldNotes(1)<CR>
+  nnoremap <buffer> <silent> zM <Cmd>call <SID>FoldBranches('zM')<CR>
+  nnoremap <buffer> <silent> zR <Cmd>call <SID>FoldBranches('zR')<CR>
   nnoremap <buffer> <silent> K <Cmd>call <SID>LookHere()<CR>
   inoremap <buffer> <silent> <C-L> <Cmd>call <SID>LookHere()<CR>
   nnoremap <buffer> <silent> <C-L> <Cmd>call <SID>LookHere()<CR>
@@ -456,6 +546,10 @@ endfunction
 
 " Vim has no event for za/zM/zR, so compare whenever it goes idle in normal mode.
 function! s:CheckFolds() abort
+  " all notes are open again, by za or zo: from here za folds whole branches as before
+  if mode() ==# 'n' && get(b:, 'jot_own', 0) && empty(s:ClosedFolds())
+    call s:FoldShape(0)
+  endif
   if mode() ==# 'n' && s:timer == -1 && s:Running() && s:Wanted() && !s:IsStudy() && s:ClosedFolds() != s:folds
     call s:Queue()
   endif
@@ -2615,6 +2709,7 @@ let s:help = [
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
       \ '  ]] [[    go to the next, previous point   Ctrl-J  start a new one',
       \ '  za       fold this point   zM fold all   zR open all',
+      \ '  zn       fold only this point''s notes   zN  all notes; again to open',
       \ 'WHILE TYPING',
       \ '  Enter    next point; again for a note (then Ctrl-J: next point)',
       \ '  Tab      empty point down a level     Shift-Tab  up',
@@ -2633,6 +2728,7 @@ let s:study_help = [
       \ '  gd       a new session, with the date',
       \ '  gy       share: copy, PDF, or a handout with only the questions',
       \ '  ]] [[    go to the next, previous one   Ctrl-J  start a new question',
+      \ '  zn       fold this answer       zN  all answers; again to open',
       \ 'WHILE TYPING',
       \ '  Ctrl-J   next question        Ctrl-A   where it is answered',
       \ '  Enter    below the question, for the answer',

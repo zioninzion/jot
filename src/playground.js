@@ -7,7 +7,7 @@ import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { codeFolding, foldedRanges, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { showState } from './vimstate.js';
-import { outlineFold, foldPoints, parseOutline } from './outline.js';
+import { outlineFold, foldPoints, foldNotes, parseOutline } from './outline.js';
 import { render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { studyInto, looseHtml } from './studyview.js';
@@ -752,7 +752,7 @@ function themeValue() {
 function help() {
   page(isStudy(cur) ? 'Study keys' : 'jot keys', (isStudy(cur)
     ? [['go', 'to the outline and back'], ['ga', 'where it is answered'], ['gA', 'a study note on a point'], ['gd', 'a new session'], ['Ctrl-J', 'next question'], ['gy', 'share']]
-    : [['gd · gs · gh', 'date, speaker, hymns'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
+    : [['gd · gs · gh', 'date, speaker, hymns'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
     .map(([k, t]) => `<div><code>${k}</code> ${t}</div>`).join(''));
 }
 function quit() {
@@ -797,6 +797,7 @@ function setup() {
     Vim.defineAction('jot' + keys, (_, args) => jump(way, args?.repeat || 1));
     Vim.mapCommand(keys, 'action', 'jot' + keys, {}, { context: 'normal' });
   }
+  action('zn', () => foldNotes(view, false, isStudy(cur) && BLOCK)); action('zN', () => foldNotes(view, true, isStudy(cur) && BLOCK));
   action('zM', () => foldPoints(view)); action('zR', () => unfoldAll(view));
 }
 

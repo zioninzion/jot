@@ -180,7 +180,7 @@ While typing an ordinary note under an outline point, press `Ctrl-D` to move jus
 
 Press `gO` (capital O) to show only the outline in the preview, including nested points. Press it again to restore notes, verses and folds.
 
-Collapse with Vim's fold keys, and the preview follows: `za` toggles the point under the cursor, `zM` collapses all, `zR` expands all.
+Collapse with Vim's fold keys, and the preview follows: `za` toggles the point under the cursor, `zM` collapses all, `zR` expands all. `zn` folds only the notes under this point and `zN` all notes, so every point stays in view; press it again to open them.
 
 Click **Aa** in the preview to adjust text size and side margins for this session. For saved settings, use `:theme` to edit a custom theme’s `size` and `margin` in pixels. The theme’s `width` can add more space on wide screens. The preview displays curly quotes and apostrophes and turns `--` into an em dash while keeping the note source unchanged.
 

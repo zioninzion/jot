@@ -1,6 +1,6 @@
 // Outline detection: markdown headings + ministry-style outline points
 // (I. / A. / 1. / a. / 1) / a); (1) and (a) are the same as 1) and a)), with folding of each point's notes.
-import { foldService, foldCode, foldAll } from '@codemirror/language';
+import { foldService, foldCode, foldAll, foldEffect, unfoldEffect, foldedRanges, unfoldAll } from '@codemirror/language';
 
 const ROMAN = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
 function roman(s) {
@@ -107,6 +107,47 @@ export const outlineFold = foldService.of((state, from, to) => {
   while (end > to && /^\s*$/.test(state.doc.lineAt(end).text)) end = state.doc.lineAt(end).from - 1;
   return end > to ? { from: to, to: end } : null;
 });
+
+/** Each point's own notes, without the points under it; in a study note (`block`), each answer */
+export function ownNotes(doc, block) {
+  const { byLine } = parseOutline(doc), out = [];
+  let at = null;
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (block ? block.test(line.text) : byLine.has(n)) at = /^\s*#\s/.test(line.text) ? null : { line: n, from: line.to, to: line.to };
+    else if (/^\s*speakers?:/i.test(line.text)) at = null;
+    else if (at && /\S/.test(line.text)) { if (at.to === at.from) out.push(at); at.to = line.to; }
+  }
+  return out;
+}
+
+/** zn: fold or open the notes of the point at the cursor; zN: of every point. False when there are none */
+export function foldNotes(view, all, block) {
+  const { doc, selection } = view.state, ln = doc.lineAt(selection.main.head).number;
+  let own = ownNotes(doc, block);
+  if (!all) {
+    const { byLine } = parseOutline(doc);
+    let n = ln;
+    while (n > 1 && !(block ? block.test(doc.line(n).text) : byLine.has(n)) && !/^\s*speakers?:/i.test(doc.line(n).text)) n--;
+    own = own.filter((r) => r.line === n);
+  }
+  if (!own.length) return false;
+  const shut = [];
+  foldedRanges(view.state).between(0, doc.length, (from, to) => { shut.push({ from, to }); });
+  const open = own.filter((r) => !shut.some((s) => s.from === r.from && s.to === r.to));
+  if (!open.length) {
+    if (all) unfoldAll(view); else view.dispatch({ effects: unfoldEffect.of({ from: own[0].from, to: own[0].to }) });
+    return true;
+  }
+  // a whole branch folded over these notes opens first; for all notes, every branch does
+  const over = shut.filter((s) => (all ? !own.some((r) => s.from === r.from && s.to === r.to) : open.some((r) => s.from <= r.to && s.to >= r.from)));
+  const inside = open.find((r) => selection.main.head > r.from && selection.main.head <= r.to);
+  view.dispatch({
+    effects: [...over.map((r) => unfoldEffect.of(r)), ...open.map((r) => foldEffect.of({ from: r.from, to: r.to }))],
+    ...(inside && { selection: { anchor: doc.line(inside.line).from } }),
+  });
+  return true;
+}
 
 /** zM: fold the shallowest outline level that has more than one point (so a single
  *  "# Title" containing everything doesn't swallow the whole note) */

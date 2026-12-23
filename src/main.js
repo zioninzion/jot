@@ -11,7 +11,7 @@ import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
 import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
 import { showState } from './vimstate.js';
-import { parseOutline, locate, outlineFold, foldPoints } from './outline.js';
+import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { versesHtml } from './verses.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
@@ -806,6 +806,7 @@ const HELP = `
 <tr><th colspan=2>Outline · folding</th></tr>
 <tr><td>gO · Space o · Cmd-\\</td><td>outline panel (j/k h/l Enter, o = add note at point, M/R collapse/expand all)</td></tr>
 <tr><td>za zc zo zM zR</td><td>fold toggle / close / open / all / none</td></tr>
+<tr><td>zn · zN</td><td>fold only this point's notes / all notes; again to open</td></tr>
 <tr><td>]] [[ · zj zk</td><td>next / previous outline point</td></tr>
 <tr><th colspan=2>Bible · verses</th></tr>
 <tr><td>K · Cmd-click · Cmd-K</td><td>show verses for reference under cursor (hover also works)</td></tr>
@@ -967,6 +968,8 @@ function setupVim() {
   // "# Title" containing everything doesn't swallow the whole note)
   action('lwFoldAll', () => foldPoints(view), 'zM');
   action('lwUnfoldAll', () => unfoldAll(view), 'zR');
+  action('lwFoldNotes', () => { if (!foldNotes(view, false)) msg('no notes under this point'); }, 'zn');
+  action('lwFoldAllNotes', () => { if (!foldNotes(view, true)) msg('no notes to fold'); }, 'zN');
   const nextPoint = (dir) => {
     const { items } = parseOutline(view.state.doc);
     const ln = view.state.doc.lineAt(view.state.selection.main.head).number;

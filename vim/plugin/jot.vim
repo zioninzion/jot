@@ -378,6 +378,10 @@ function! s:SetupFolds() abort
   inoremap <buffer> <silent> <expr> <C-D> <SID>OutdentNote()
   inoremap <buffer> <silent> <expr> <C-J> <SID>Next()
   nmap <buffer> <silent> <C-J> A<C-J>
+  for l:map in ['nnoremap', 'xnoremap', 'onoremap']
+    execute l:map '<buffer> <silent> ]] <Cmd>call <SID>Jump(1)<CR>'
+    execute l:map '<buffer> <silent> [[ <Cmd>call <SID>Jump(-1)<CR>'
+  endfor
   nnoremap <buffer> <silent> K <Cmd>call <SID>LookHere()<CR>
   inoremap <buffer> <silent> <C-L> <Cmd>call <SID>LookHere()<CR>
   nnoremap <buffer> <silent> <C-L> <Cmd>call <SID>LookHere()<CR>
@@ -404,6 +408,31 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gd <Cmd>call <SID>Date()<CR>
   inoremap <buffer> <silent> <expr> <C-T> "\<C-]>" . <SID>Now()
   nnoremap <buffer> <silent> gh <Cmd>call <SID>Hymn('')<CR>
+endfunction
+
+" ]] and [[: to the next or previous point or heading, or question in a study note. Those inside
+" a closed fold are passed over
+function! s:Jump(way) abort
+  let l:marks = s:Parse(0)[1]
+  let l:study = s:IsStudy()
+  let l:n = line('.')
+  let l:to = l:n
+  let l:left = v:count1
+  while l:left > 0
+    let l:n += a:way
+    if l:n < 1 || l:n > line('$')
+      break
+    endif
+    if (l:marks[l:n - 1] || (l:study && getline(l:n) =~# s:block_start)) && (foldclosed(l:n) < 0 || foldclosed(l:n) == l:n)
+      let l:to = l:n
+      let l:left -= 1
+    endif
+  endwhile
+  if l:to != line('.')
+    normal! m'
+    call cursor(l:to, 1)
+    normal! ^
+  endif
 endfunction
 
 function! s:OutlineOnly() abort
@@ -2584,7 +2613,8 @@ let s:help = [
       \ '  gQ       insert the copied quote         gf  quotes to find later',
       \ '  gl       your notes: find, move, delete…      gr  with this verse',
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
-      \ '  Ctrl-J   next outline point   za fold it   zM fold all   zR open all',
+      \ '  ]] [[    go to the next, previous point   Ctrl-J  start a new one',
+      \ '  za       fold this point   zM fold all   zR open all',
       \ 'WHILE TYPING',
       \ '  Enter    next point; again for a note (then Ctrl-J: next point)',
       \ '  Tab      empty point down a level     Shift-Tab  up',
@@ -2602,7 +2632,7 @@ let s:study_help = [
       \ '  gA       a study note on a point, or on the intro or the end',
       \ '  gd       a new session, with the date',
       \ '  gy       share: copy, PDF, or a handout with only the questions',
-      \ '  Ctrl-J   next question',
+      \ '  ]] [[    go to the next, previous one   Ctrl-J  start a new question',
       \ 'WHILE TYPING',
       \ '  Ctrl-J   next question        Ctrl-A   where it is answered',
       \ '  Enter    below the question, for the answer',

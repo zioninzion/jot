@@ -7,7 +7,7 @@ import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { codeFolding, foldedRanges, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { showState } from './vimstate.js';
-import { outlineFold, foldPoints } from './outline.js';
+import { outlineFold, foldPoints, parseOutline } from './outline.js';
 import { render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { studyInto, looseHtml } from './studyview.js';
@@ -570,6 +570,19 @@ function goStudy() {
   if (b) goLine(b.line);
 }
 
+/** The next or previous heading or point, or question in a study note, that no closed fold hides */
+function jump(way, times) {
+  const { byLine } = parseOutline(view.state.doc), lines = linesOf(), hidden = new Set();
+  foldedRanges(view.state).between(0, view.state.doc.length, (a, z) => { for (let n = view.state.doc.lineAt(a).number + 1; n <= view.state.doc.lineAt(z).number; n++) hidden.add(n); });
+  let to = lineNo();
+  for (let n = to + way; times && n >= 1 && n <= lines.length; n += way) {
+    if (!hidden.has(n) && (byLine.has(n) || (isStudy(cur) && BLOCK.test(lines[n - 1])))) { to = n; times--; }
+  }
+  if (to === lineNo()) return;
+  const l = view.state.doc.line(to);
+  view.dispatch({ selection: { anchor: l.from + /^\s*/.exec(l.text)[0].length }, scrollIntoView: true });
+}
+
 /* ── the notes list and the trash ── */
 const notePaths = () => [...files.keys()].filter((p) => p.endsWith('.md')).sort((a, b) => files.get(b).time - files.get(a).time);
 const folderOf = (path) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -780,6 +793,10 @@ function setup() {
   action('gO', () => { outlineOnly = !outlineOnly; draw(); }); action('gy', share); action('g?', help);
   action('go', goStudy); action('ga', ask); action('gA', studyNote);
   action('za', () => toggleFold(view)); action('zc', () => foldCode(view)); action('zo', () => unfoldCode(view));
+  for (const [keys, way] of [[']]', 1], ['[[', -1]]) {
+    Vim.defineAction('jot' + keys, (_, args) => jump(way, args?.repeat || 1));
+    Vim.mapCommand(keys, 'action', 'jot' + keys, {}, { context: 'normal' });
+  }
   action('zM', () => foldPoints(view)); action('zR', () => unfoldAll(view));
 }
 

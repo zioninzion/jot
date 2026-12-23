@@ -59,6 +59,7 @@ export const lessons = [
     keys: [
       ['Enter twice', 'After a point, start a sibling and clear the empty marker to write a paragraph.'],
       ['Tab · Shift-Tab', 'Demote or promote an empty point. A filled point keeps its text.'],
+      [']] · [[', 'Go to the next or previous point in normal mode. Points inside a closed fold are passed over.'],
       ['Ctrl-J', 'Start the next point from a paragraph in normal or insert mode. In a study note it starts a question.'],
       ['# · **bold** · *italic*', 'Use Markdown headings and emphasis. Use > for a quotation, - for a bullet and three backticks for a code block.'],
       ['" " · \' · --', 'In prose, the preview displays curly quotation marks, apostrophes and em dashes. The source stays as typed.'],

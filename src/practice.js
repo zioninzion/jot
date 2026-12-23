@@ -89,5 +89,5 @@ export function keyOf(label) {
   if (/^jot\b/.test(label)) return label.split(' ').slice(0, 2).join(' ').replace(/^jot phone off$/, 'jot phone');
   if (label === '5G' || label === '^1' || label === 'Enter twice' || label === 'Aa' || label === 'Show / Hide study') return label;
   if (/^(Ctrl-.|Shift-Tab|Cmd-\S+|Enter|Esc|Tab|Space|↓|↑|g[ly] then .)$/.test(label)) return label;
-  return /^(?:[a-zA-Z0^$.]|[gyzd][a-zA-Z?gdyw]|ciw)$/.test(label) ? label : '';
+  return /^(?:[a-zA-Z0^$.]|\]\]|\[\[|[gyzd][a-zA-Z?gdyw]|ciw)$/.test(label) ? label : '';
 }

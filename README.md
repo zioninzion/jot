@@ -132,7 +132,7 @@ bin/jot folder      # show the notes folder in Finder
 
 To attach a note to a word, press `Ctrl-F` after typing it, or `gn` with the cursor on it. That marks the word (`This¹`) and starts `Note 1:` under the point. You can also type `^1` yourself; it becomes `¹` when you press the key. The same key goes back from the note to the word, and from a mark to its note. Numbers restart at each point, and adding a mark between two others renumbers the rest.
 
-In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `Enter` again clears it for a note. On an empty point, `Tab` / `Shift-Tab` move it down / up a level. `Ctrl-J` starts the next point from a note line, and from normal mode too.
+In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `Enter` again clears it for a note. On an empty point, `Tab` / `Shift-Tab` move it down / up a level. `Ctrl-J` starts the next point from a note line, and from normal mode too. In normal mode `]]` and `[[` go to the next and previous point (`3]]` three on).
 
 `gl` shows the same list inside Vim: `Enter` opens, `/` finds, `n` starts a new note, `r` renames, `m` moves to a folder inside the notes folder, `h` shows earlier versions and brings one back, `d` deletes it, after asking (see Trash below), `t` shows the trash. `gr` lists the notes that mention the verse at the cursor.
 

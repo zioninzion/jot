@@ -1433,4 +1433,24 @@ history.replaceState(null, '');
 fit(); dress(); show('home'); sync();
 if (!look.tourDismissed) invite();
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((r) => r.active.postMessage('fill')).catch(() => {});
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker;
+  let had = !!sw.controller, newer = false;
+  sw.register('/sw.js').then(() => sw.ready).then((r) => {
+    r.active.postMessage('fill');
+    // iOS keeps the app as it was for days, so look for a new version each time it comes back
+    let looked = Date.now();
+    const look = () => { if (!document.hidden && Date.now() - looked > 5000) { looked = Date.now(); r.update().catch(() => {}); } };
+    document.addEventListener('visibilitychange', look);
+    setInterval(() => { if (Date.now() - looked > 300000) look(); }, 30000);
+  }).catch(() => {});
+  sw.addEventListener('controllerchange', () => { if (had) newer = true; had = true; });
+  // the new version starts at the notes list, when nothing is being done there
+  setInterval(() => {
+    if (!newer || document.hidden || touching || choosing || $('#home').hidden || !$('#sheet').hidden || $('#find').value) return;
+    newer = false;
+    sessionStorage.setItem('jot-updated', '1');
+    location.reload();
+  }, 700);
+  if (sessionStorage.getItem('jot-updated')) { sessionStorage.removeItem('jot-updated'); say('jot was updated'); }
+}

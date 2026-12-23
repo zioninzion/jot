@@ -7,9 +7,9 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(APP.name).then((c) => c.addAll(APP.files)));
 });
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  await self.clients.claim();
   // the old Bible text stays until the new one is complete
   for (const k of await caches.keys()) if (k !== APP.name && k.startsWith('app-')) await caches.delete(k);
+  await self.clients.claim(); // last: the page then opens itself again, from the new files
 })()));
 let filling;
 async function fill() {

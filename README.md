@@ -100,6 +100,8 @@ bin/jot pdf "Dec Semi 27" --outline
 bin/jot html campus/romans                # a web page instead (a folder works too)
 ```
 
+In the web page, click a heading or a point to close or open what is under it; the buttons at the top do all of them. Printed, everything is open.
+
 A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with its license.
 
 ## Trash

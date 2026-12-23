@@ -4,9 +4,9 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm, access, mkdir } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
-import { FIND, escHtml } from './src/render.js';
-import { page, plain } from './src/formatted.js';
-export { page, plain };
+import { FIND } from './src/render.js';
+import { page, plain, webPage } from './src/formatted.js';
+export { page, plain, webPage };
 import { printPage } from './print.mjs';
 
 const run = promisify(execFile);
@@ -42,20 +42,6 @@ async function freePath(name, ext, out = process.env.JOT_PDF || join(homedir(), 
 }
 const saved = (file) => ({ said: 'saved ' + file.replace(homedir(), '~'), reveal: file });
 
-/** One HTML page of all the notes, a line between them. A note without a heading gets its file name */
-export function webPage(list, name) {
-  const bodies = list.map(({ lines, title }) => {
-    lines = lines.filter((l) => !FIND.test(l));
-    const named = !title || /^\d{4}-\d\d-\d\d-\d{6}$/.test(title) || lines.some((l) => /^#\s/.test(l) || l.trim().toLowerCase() === title.toLowerCase());
-    return /<body[^>]*>\n([^]*)\n<\/body>/.exec(page(named ? lines : ['# ' + title, '', ...lines]))[1];
-  });
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escHtml(name)}</title><style>sup{line-height:0}hr{margin:2em 0}</style></head>
-<body style="font-family:Georgia,serif;font-size:16px;line-height:1.4;color:#000;background:#fff;max-width:44em;margin:2em auto;padding:0 1.5em">
-${bodies.join('\n<hr>\n')}
-</body></html>
-`;
-}
 /** list: [{lines, title}]; saved in Downloads under `name`, never over another file */
 export async function html(list, name) {
   const file = await freePath(name, '.html');

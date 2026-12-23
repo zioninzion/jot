@@ -2,7 +2,7 @@ import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
 import { gestures, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
-import { page as formatted, plain } from './formatted.js';
+import { page as formatted, plain, webPage } from './formatted.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs } from './bible.js';
@@ -1167,7 +1167,7 @@ function shareSheet(path) {
         say('Copied');
       } catch { say('Could not copy. Try sharing the HTML file.'); }
     }],
-    ['Share formatted HTML', () => share(new File([formatted(lines)],filename+'.html',{type:'text/html'}))],
+    ['Share formatted HTML', () => share(new File([webPage([{ lines }], title)],filename+'.html',{type:'text/html'}))],
     ['Export PDF via Mac', async () => {
       const panel = sheet('Creating PDF', '<p>Preparing a PDF on your Mac…</p><button type="button" data-close>Cancel</button>');
       try {

@@ -60,7 +60,17 @@ test('an HTML file holds every note, names the untitled ones and leaves out Find
   const out = webPage([{ lines: ['# Grace', 'I. One', 'Find: a quote'], title: 'grace' }, { lines: ['I. Two <b>'], title: 'faith' }, { lines: ['I. Three'], title: '2026-01-02-030405' }], 'A & B');
   assert.match(out, /<title>A &amp; B<\/title>/);
   assert.equal(out.match(/<hr>/g).length, 2);
-  assert.match(out, /font-weight:bold">faith<\/p>/);
+  assert.match(out, /font-weight:bold">faith<\/summary>/);
   assert.match(out, /Two &lt;b&gt;/);
   assert.doesNotMatch(out, /Find:|a quote|>grace<|2026-01-02/);
+});
+
+test('points with something under them open and close in the HTML file', async () => {
+  const { webPage } = await import('../share.mjs');
+  const one = webPage([{ lines: ['# T', 'I. One', '    A. Sub', '        a note', '    B. Bare', 'II. Two', 'Speaker: Al', 'words'], title: 't' }], 'T');
+  assert.deepEqual([...one.matchAll(/<summary[^>]*>(.*?)<\/summary>/g)].map((m) => m[1].replace(/<[^>]+>|&nbsp;/g, '').trim()), ['I. One', 'A. Sub']);
+  assert.match(one, /<\/details>\n<p[^>]*>B\.&nbsp; Bare<\/p>\n<\/details>\n<p[^>]*>II\./);
+  const two = webPage([{ lines: ['# T', 'I. One'] }, { lines: ['## 1/2/2027', 'Q1: Why?', 'Because', 'Q2: How?'] }], 'x');
+  assert.equal(two.match(/<details open>/g).length, 3);
+  assert.equal(two.match(/<\/details>/g).length, 3);
 });

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Updates the copy of jot that serves this Mac's phone page, and restarts that server.
+# It finds the copy by itself. One that cannot be updated is left alone, and a new one goes
+# beside it as jot-new. Notes are not touched.
+set -e
+trap '[ $? = 0 ] || echo "STOPPED: copy everything above and send it on" >&2' EXIT
+buddy=/usr/libexec/PlistBuddy
+plist=$HOME/Library/LaunchAgents/com.jot.phone.plist
+[ -f "$plist" ] || { echo "jot phone was never started on this Mac" >&2; exit 1; }
+server=$($buddy -c 'Print :ProgramArguments:1' "$plist")
+notes=$($buddy -c 'Print :EnvironmentVariables:JOT_NOTES' "$plist" 2>/dev/null) || notes=$HOME/jot-notes
+old=$(dirname "$server")
+cd "$old"
+if ! git pull --ff-only; then
+  new=$(dirname "$old")/jot-new
+  echo "jot: $old cannot be updated; getting a new copy in $new"
+  git clone https://github.com/zioninzion/jot.git "$new"
+  if [ -f "$old/local.json" ]; then cp "$old/local.json" "$new/"; fi
+  if [ -d "$old/data" ]; then cp -R "$old/data" "$new/"; fi
+  cd "$new"
+fi
+npm install --no-fund --no-audit
+npm run build
+JOT_NOTES=$notes bin/jot phone
+echo "DONE: jot is updated in $(pwd)"

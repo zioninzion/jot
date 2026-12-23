@@ -2,7 +2,7 @@ import { icon } from './glass.js';
 import { EditorState, RangeSetBuilder, StateEffect, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, drawSelection, keymap, hoverTooltip } from '@codemirror/view';
 import { history, historyField, defaultKeymap, historyKeymap } from '@codemirror/commands';
-import { codeFolding, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, foldAll, unfoldAll } from '@codemirror/language';
+import { codeFolding, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { get, put, del, all, uid } from './db.js';
 import { forget, keep, recover } from './rescue.js';
@@ -10,7 +10,8 @@ import SAMPLE from '../sample-outline.md?raw';
 import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
 import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
-import { parseOutline, locate, outlineFold } from './outline.js';
+import { showState } from './vimstate.js';
+import { parseOutline, locate, outlineFold, foldPoints } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { versesHtml } from './verses.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
@@ -232,7 +233,7 @@ function leave() {
 function openSample() {
   saveNow();
   cur = { id: uid(), created: Date.now(), saved: false }; // only saved if you edit it
-  view.setState(makeState(SAMPLE));
+  showState(view, makeState(SAMPLE));
   afterLoad();
   if (!outlineOpen()) toggleOutline(false);
   msg('sample outline — gO focuses the outline · o adds a note at a point · zM / zR fold', 6000);
@@ -241,7 +242,7 @@ function openSample() {
 function newNote() {
   saveNow();
   cur = { id: uid(), created: Date.now(), saved: false };
-  view.setState(makeState(''));
+  showState(view, makeState(''));
   afterLoad();
 }
 
@@ -256,7 +257,7 @@ async function openNote(id) {
     state = st && st.json && st.json.doc === n.text ? EditorState.fromJSON(st.json, { extensions }, { history: historyField }) : makeState(n.text);
   } catch { state = makeState(n.text); }
   cur = { id, created: n.created, saved: true };
-  view.setState(state);
+  showState(view, state);
   if (st && st.folds && st.folds.length) view.dispatch({ effects: st.folds.filter((f) => f.to <= state.doc.length).map((f) => foldEffect.of(f)) });
   afterLoad();
   view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) });
@@ -961,17 +962,7 @@ function setupVim() {
   action('lwFoldOpen', () => unfoldCode(view), ['zo', 'zO', 'zv']);
   // zM: fold the shallowest outline level that has more than one point (so a single
   // "# Title" containing everything doesn't swallow the whole note)
-  action('lwFoldAll', () => {
-    const { items } = parseOutline(view.state.doc);
-    if (!items.length) return foldAll(view);
-    let d = 0;
-    while (items.filter((i) => i.depth === d).length === 1 && items.some((i) => i.depth === d + 1)) d++;
-    const sel = view.state.selection.main.head;
-    for (const it of items) if (it.depth === d) { view.dispatch({ selection: { anchor: it.from } }); foldCode(view); }
-    const pos = Math.min(sel, view.state.doc.length);
-    const top = items.filter((i) => i.depth === d).reverse().find((i) => i.from <= pos);
-    view.dispatch({ selection: { anchor: top && pos > top.from && pos <= top.end ? top.from : pos } });
-  }, 'zM');
+  action('lwFoldAll', () => foldPoints(view), 'zM');
   action('lwUnfoldAll', () => unfoldAll(view), 'zR');
   const nextPoint = (dir) => {
     const { items } = parseOutline(view.state.doc);

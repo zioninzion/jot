@@ -1,6 +1,6 @@
 // Outline detection: markdown headings + ministry-style outline points
 // (I. / A. / 1. / a. / 1) / a); (1) and (a) are the same as 1) and a)), with folding of each point's notes.
-import { foldService } from '@codemirror/language';
+import { foldService, foldCode, foldAll } from '@codemirror/language';
 
 const ROMAN = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
 function roman(s) {
@@ -107,3 +107,17 @@ export const outlineFold = foldService.of((state, from, to) => {
   while (end > to && /^\s*$/.test(state.doc.lineAt(end).text)) end = state.doc.lineAt(end).from - 1;
   return end > to ? { from: to, to: end } : null;
 });
+
+/** zM: fold the shallowest outline level that has more than one point (so a single
+ *  "# Title" containing everything doesn't swallow the whole note) */
+export function foldPoints(view) {
+  const { items } = parseOutline(view.state.doc);
+  if (!items.length) return foldAll(view);
+  let d = 0;
+  while (items.filter((i) => i.depth === d).length === 1 && items.some((i) => i.depth === d + 1)) d++;
+  const sel = view.state.selection.main.head;
+  for (const it of items) if (it.depth === d) { view.dispatch({ selection: { anchor: it.from } }); foldCode(view); }
+  const pos = Math.min(sel, view.state.doc.length);
+  const top = items.filter((i) => i.depth === d).reverse().find((i) => i.from <= pos);
+  view.dispatch({ selection: { anchor: top && pos > top.from && pos <= top.end ? top.from : pos } });
+}

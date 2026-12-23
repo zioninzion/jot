@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lessons } from './lessons.js';
+import { lessons, screenAt } from './lessons.js';
 import { keyOf, PLAY } from './practice.js';
 
 test('tutorial has stable, distinct progress keys and playable lessons', () => {
@@ -12,6 +12,19 @@ test('tutorial has stable, distinct progress keys and playable lessons', () => {
     assert(title && intro && start && steps.length && keys.length, id);
     for (const [action, hint, result] of steps) assert(action && hint && result, id);
   }
+});
+
+test('guided text appears letter by letter, and commands wait for their last key', () => {
+  const [start, edit] = lessons;
+  assert.equal(screenAt(start, 3), '# Grace\n│');
+  assert.equal(screenAt(start, 3, 3), '# Grace\nI. │');
+  assert.equal(screenAt(start, 1, 1), 'INSERT   #│');
+  assert.equal(screenAt(edit, 1, 1), screenAt(edit, 1));
+  // every step that is typed out, not a shortcut of two letters
+  for (const l of lessons) l.steps.forEach(([action], i) => {
+    if (action.length < 3 || /^(@|Ctrl-|Shift-|Enter$|Esc$|Tab$)/.test(action)) return;
+    assert(screenAt(l, i, 2).includes(action.slice(0, 2) + '│'), action);
+  });
 });
 
 test('shortcut guide covers Jot Vim mappings and commands', () => {

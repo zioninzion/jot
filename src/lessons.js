@@ -1,3 +1,11 @@
+/** The screen after the first n keys of a step: text appears letter by letter, a command waits for its last key */
+export function screenAt(lesson, step, n = 0) {
+  const before = step ? lesson.steps[step - 1][2] : lesson.start;
+  if (!n) return before;
+  const [action, , after] = lesson.steps[step], at = after.indexOf(action + '│');
+  return at < 0 ? before : after.slice(0, at) + action.slice(0, n) + after.slice(at + action.length);
+}
+
 // Each step describes a simulated action and the screen after it. A leading
 // @ marks a mouse, system or shell action that must only run as a simulation.
 export const lessons = [
@@ -139,7 +147,7 @@ export const lessons = [
     intro: 'When you remember the wording but not the reference, search the local Bible. Results follow Bible order. The search ignores case and punctuation and shows up to 100 matches.',
     start: 'NORMAL   I. Creation',
     steps: [
-      [':Verse in the beginning', 'Type the search command in normal mode.', ':Verse in the beginning'],
+      [':Verse in the beginning', 'Type the search command in normal mode.', ':Verse in the beginning│'],
       ['Enter', 'Run the search.', '▸ Gen. 1:1   In the beginning …\n  More matches …'],
       ['Enter', 'Insert the highlighted verse.', 'I. Creation\n> Gen. 1:1 In the beginning …'],
     ],
@@ -252,7 +260,7 @@ export const lessons = [
     intro: 'The preview and Vim have separate size controls. Try a theme first, then create a personal copy to keep your favorite font, colors and page dimensions.',
     start: 'NORMAL   # Morning meeting',
     steps: [
-      [':theme', 'Type the theme command.', ':theme'],
+      [':theme', 'Type the theme command.', ':theme│'],
       ['Enter', 'Open the theme list.', '▸ dark\n  black\n  light\n  sepia'],
       ['j', 'Preview the next theme.', '  dark\n▸ black\n  light\n  sepia'],
       ['Enter', 'Choose the highlighted theme.', 'Theme saved   •   black'],

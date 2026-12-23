@@ -1,5 +1,5 @@
 import './glass.js';
-import { lessons } from './lessons.js';
+import { lessons, screenAt } from './lessons.js';
 import { keyOf } from './practice.js';
 import { play, focus } from './playground.js';
 const appearance = matchMedia('(prefers-color-scheme: dark)');
@@ -120,7 +120,7 @@ function draw() {
   state[l.id] = String(step);
   save();
   list();
-  $('#screen').textContent = step ? l.steps[step - 1][2] : l.start;
+  $('#screen').textContent = screenAt(l, step);
   $('#next').textContent = lessons.every(complete) ? 'Finish tutorial' :
     index < lessons.length - 1 ? 'Next lesson →' : 'Resume unfinished →';
   $('#keys').replaceChildren();
@@ -167,6 +167,7 @@ function press(key) {
     practice.scrollIntoView({ block: 'nearest' });
   } else {
     mark();
+    $('#screen').textContent = screenAt(lessons[index], step, offset);
     $('#hint').textContent = 'Next key   ' + sequence[offset];
   }
 }

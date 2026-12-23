@@ -33,13 +33,22 @@ export function points(lines) {
   return out;
 }
 
+/** The points, with a place before the first (link: Intro) and one after the last (End).
+ *  `last` 0 is above the whole note, and -1 below it */
+export function places(lines) {
+  const pts = points(lines), filled = (n) => { while (n && !/\S/.test(lines[n - 1])) n--; return n; };
+  const intro = filled(pts.length ? pts[0].line - 1 : lines.length);
+  const place = (path, where, line, last) => ({ path, place: where, line: Math.max(1, line), last, marker: '', text: '', depth: 1 });
+  return [place('Intro', 'before the first point', intro, intro), ...pts, place('End', 'after the last point', filled(lines.length), -1)];
+}
+
 const bare = (s) => s.toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, ' ').trim();
 export const linkText = (p) => `${p.path} ${p.text.replace(/[·→]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 6).join(' ')}`.trim();
 
 /** The point a link means now, or null */
 export function resolve(link, pts) {
   const path = /^\S+/.exec(link)?.[0] ?? '', words = bare(link.slice(path.length));
-  const there = pts.filter((p) => p.path === path);
+  const there = pts.filter((p) => p.path === path || (p.place && p.path.toLowerCase() === path.toLowerCase()));
   if (!words) return there[0] || null;
   for (const p of [...there, ...pts]) if ((bare(p.text) + ' ').startsWith(words + ' ')) return p;
   const want = words.split(' '); // reworded a little
@@ -69,7 +78,7 @@ export function blocks(lines) {
 export function overlay(note, study) {
   const out = { items: [], open: [], lost: [] };
   if (!study) return out;
-  const pts = points(note);
+  const pts = places(note);
   for (const b of blocks(study)) {
     const found = [];
     for (const link of b.links) {
@@ -77,7 +86,7 @@ export function overlay(note, study) {
       if (!p) out.lost.push({ label: b.label, text: b.kind === 'q' ? b.text : b.body[0] || '', link, block: b.line });
       else if (!found.includes(p)) found.push(p);
     }
-    found.forEach((p, i) => out.items.push({ at: p.last, point: p.line, kind: b.kind, label: b.label, text: b.text, body: i ? [] : b.body, block: b.line }));
+    found.forEach((p, i) => out.items.push({ at: p.last, point: p.place ? 0 : p.line, kind: b.kind, label: b.label, text: b.text, body: i ? [] : b.body, block: b.line }));
     if (b.kind === 'q' && !b.links.length && /\S/.test(b.text + b.body.join(''))) out.open.push({ label: b.label, text: b.text, body: b.body, block: b.line });
   }
   return out;

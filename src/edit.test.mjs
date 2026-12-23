@@ -43,3 +43,13 @@ eq('mobile margin marker', e.margin(S('A. One\n  A pa|ragraph')), 'A. One\n  < A
 eq('remove mobile margin marker', e.margin(S('A. One\n  < A pa|ragraph')), 'A. One\n  A pa|ragraph');
 eq('highlight only the selection', e.highlight(S('a |word here'),6), 'a ==word==| here');
 eq('unhighlight selected words', e.highlight(S('a ==|word== here'),8), 'a word| here');
+
+test('study before the first point and after the last', () => {
+  const study = ['@ Intro', 'the setting', '@ end', 'to pray over', 'Q1: Why now? → Intro · II One Body and one Spirit'];
+  const o = st.overlay([...N, '', ''], study);
+  assert.deepEqual(o.items.map((q) => [q.at, q.point, q.body[0]]), [[2, 0, 'the setting'], [-1, 0, 'to pray over'], [2, 0, undefined], [13, 13, undefined]]);
+  assert.equal(st.overlay(['I. One'], ['@ Intro', 'x']).items[0].at, 0); // nothing above it
+  assert.equal(st.overlay(['Only words'], ['@ Intro', 'x']).items[0].at, 1);
+  assert.deepEqual(st.places(N).filter((p) => p.place).map(st.linkText), ['Intro', 'End']);
+  assert.equal(st.overlay(N, ['@ Intro to the book', 'x']).lost.length, 1);
+});

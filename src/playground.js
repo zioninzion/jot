@@ -11,7 +11,7 @@ import { outlineFold, foldPoints } from './outline.js';
 import { render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { studyInto, looseHtml } from './studyview.js';
-import { points, blocks, overlay, resolve, linkText, studyOf, messageOf, isStudy, MARKER, SPEAKER } from './study.js';
+import { points, places, blocks, overlay, resolve, linkText, studyOf, messageOf, isStudy, MARKER, SPEAKER } from './study.js';
 import { noteRefs, rangesOf, parseQuery, fetchVerses, searchVerseText } from './bible.js';
 import * as edit from './edit.js';
 import { VERSES, HYMNS, SPEAKERS, QUOTES, COPIED, NOTES, THEMES, COLORS, SIZES, PLAY } from './practice.js';
@@ -488,9 +488,15 @@ function blockHere() {
   return blocks(lines).find((b) => b.line === n);
 }
 function pointHere() {
-  const pts = points(message());
-  if (!isStudy(cur)) return pts.filter((p) => p.line <= lineNo()).at(-1);
+  if (!isStudy(cur)) return points(message()).filter((p) => p.line <= lineNo()).at(-1);
+  const pts = places(message());
   for (const l of blockHere()?.links || []) { const p = resolve(l, pts); if (p) return p; }
+}
+/** For a study note on the message: also above its first point, or on an empty line at its end */
+function placeHere() {
+  const all = places(linesOf()), n = lineNo();
+  if (all.length === 2 || n < all[1].line) return all[0];
+  return n > all.at(-1).line ? all.at(-1) : pointHere();
 }
 function openStudy() {
   const path = studyOf(cur);
@@ -530,9 +536,8 @@ function setLinks(b, links) {
   view.dispatch({ changes: { from: l.from, to: l.to, insert: head }, selection: { anchor: l.from + (b.kind === 's' ? head.length : `${b.label}: ${b.text}`.length) } });
 }
 function pickPoints(name, done) {
-  const lines = message(), pts = points(lines);
-  if (!pts.length) return say('the message note has no outline points');
-  pick(`${name} · Space picks several · Enter · Esc`, pts.map((p) => ({ label: '  '.repeat(p.depth - 1), text: [lines[p.line - 1].trim(), ...lines.slice(p.line, p.last).map((l) => l.trim())], point: p })), { done: (on) => done(on.map((i) => i.point)) });
+  const lines = message(), pts = places(lines);
+  pick(`${name} · Space picks several · Enter · Esc`, pts.map((p) => ({ label: '  '.repeat(p.depth - 1), text: p.place ? [`${p.path}: ${p.place}`] : [lines[p.line - 1].trim(), ...lines.slice(p.line, p.last).map((l) => l.trim())], point: p })), { at: pts.length > 2 ? 1 : 0, done: (on) => done(on.map((i) => i.point)) }); // on the first point; Intro is above it
 }
 function ask() {
   if (isStudy(cur)) {
@@ -548,20 +553,20 @@ function ask() {
 function studyNote() {
   const add = (pts) => { newBlock('@ ' + pts.map(linkText).join(' · ')); typing('A'); put('\n'); };
   if (isStudy(cur)) return pickPoints('Study note on', add);
-  const p = pointHere();
-  if (!p) return say('put the cursor on a point');
+  const p = placeHere();
   openStudy();
   goLine(view.state.doc.lines);
   add([p]);
 }
 function goStudy() {
-  const p = pointHere();
+  const p = pointHere(), place = isStudy(cur) ? null : placeHere();
   if (isStudy(cur)) return files.has(messageOf(cur)) ? open(messageOf(cur), p?.line) : say('its message note is gone');
-  const pts = points(linesOf());
+  const pts = places(linesOf());
   openStudy();
   const all = blocks(linesOf());
   if (!all.length) return nextQuestion();
-  const b = p && all.find((x) => x.links.some((l) => resolve(l, pts)?.line === p.line));
+  const at = (q) => q && all.find((x) => x.links.some((l) => { const to = resolve(l, pts); return to?.path === q.path && to.line === q.line; }));
+  const b = at(place) || at(p);
   if (b) goLine(b.line);
 }
 

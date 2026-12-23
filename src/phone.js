@@ -7,7 +7,7 @@ import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
-import { overlay, points, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER } from './study.js';
+import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER } from './study.js';
 import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { findHymns, hymnOnLine } from '../hymn-search.mjs';
@@ -575,7 +575,7 @@ function drawNote() {
   const study = isStudy(open), o = study ? overlay([], []) : overlay(lines, linesOf(studyOf(open)));
   const any = o.items.length + o.open.length + o.lost.length > 0;
   studyInto(doc, showStudy ? o : {});
-  $('#study').hidden = !showStudy || !(o.open.length + o.lost.length);
+  $('#study').hidden = !showStudy || !(o.open.length + o.lost.length + o.items.filter((q) => q.at === 0).length);
   $('#study').innerHTML = `<div class="lists">${looseHtml(o)}</div>`;
   for (const b of ['#ask', '#remark']) $(b).hidden = study;
   $('#hide').hidden = !study && !any;
@@ -655,7 +655,7 @@ async function words(text) {
 
 /* ── study questions and notes ── */
 function ask({ block, kind = 'q' }) {
-  const note = open, file = studyOf(open), lines = linesOf(open), pts = points(lines);
+  const note = open, file = studyOf(open), lines = linesOf(open), pts = places(lines);
   const old = block ? blocks(linesOf(file)).find((b) => b.line === block) : null;
   if (block && !old) return;
   kind = old?.kind || kind;
@@ -663,12 +663,12 @@ function ask({ block, kind = 'q' }) {
   sheet(old ? (kind === 'q' ? old.label : 'Study note') : kind === 'q' ? 'New question' : 'New study note',
     `<div class="fields">${kind === 'q' ? '<textarea name="t" placeholder="Question"></textarea>' : ''}<textarea name="b" placeholder="${kind === 'q' ? 'Answer (can wait)' : 'Study note'}"></textarea>
      <label>${kind === 'q' ? 'Answered at' : 'On'}${lost.length ? ` (was at ${escHtml(lost.join(' · '))})` : ''}</label>
-     <div>${pts.map((p, i) => `<div class="pick${on.has(p) ? ' on' : ''}" data-p="${i}" style="padding-left:${(p.depth - 1) * 16 + 4}px"><span>${escHtml(p.marker)} ${escHtml(p.text)}</span></div>`).join('') || '<div class="none">This note has no outline points.</div>'}</div></div>
+     <div>${pts.map((p, i) => `<div class="pick${on.has(p) ? ' on' : ''}" data-p="${i}" style="padding-left:${(p.depth - 1) * 16 + 4}px"><span>${p.place ? `${p.path} <small>${p.place}</small>` : `${escHtml(p.marker)} ${escHtml(p.text)}`}</span></div>`).join('')}</div></div>
      <div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Save</button></div>`, (f) => {
       const links = pts.filter((p) => on.has(p)).map(linkText);
       const text = f.t?.value.trim() || '', body = f.b.value;
       if (kind === 'q' ? !text : !body.trim()) { say(kind === 'q' ? 'Write the question first' : 'Write the note first'); return false; }
-      if (kind === 's' && !links.length) { say('Tick the point it is on'); return false; }
+      if (kind === 's' && !links.length) { say('Tick where it goes: a point, Intro or End'); return false; }
       try {
         // while the sheet was open a sync may have moved things
         const cur = notes.has(file) ? linesOf(file) : [];
@@ -728,7 +728,7 @@ $('#done').onclick = () => {
   const n = box.value.slice(0, box.selectionStart).split('\n').length;
   finish();
   if (!notes.has(open)) return history.back();
-  show('read'); jumpTo(Math.min(n,doc.children.length));
+  show('read'); jumpTo(Math.min(n,lineCount()));
   const row = doc.children[n-1], line = linesOf(open)[n-1];
   if (row && line && row.offsetHeight > page.clientHeight) {
     const fraction = 1 - (lineEnd(box.value,n) - box.selectionStart) / line.length;
@@ -988,6 +988,7 @@ page.onscroll = () => {
   look.positions[open] = page.scrollTop;
   clearTimeout(scrollTimer); scrollTimer = setTimeout(prefs, 250);
 };
+const lineCount = () => doc.querySelectorAll(':scope > .ln').length; // study on the end comes after them
 function jumpTo(n) {
   selectedLine = n;
   const target = doc.children[n - 1];
@@ -1376,8 +1377,8 @@ document.addEventListener('keydown', e => {
       if (!folded.delete(selectedLine)) folded.add(selectedLine);
       fold(linesOf(open));
     },
-    j:() => jumpTo(Math.min(doc.children.length, selectedLine + 1)), k:() => jumpTo(Math.max(1, selectedLine - 1)),
-    gg:() => jumpTo(1), G:() => jumpTo(doc.children.length),
+    j:() => jumpTo(Math.min(lineCount(), selectedLine + 1)), k:() => jumpTo(Math.max(1, selectedLine - 1)),
+    gg:() => jumpTo(1), G:() => jumpTo(lineCount()),
     '/':() => navigate(true), 'Cmd-f':() => navigate(true), i:edit, A:edit, 'Cmd-o':click('.back'), gl:click('.back'),
     go:study, gr:() => {
       if (!ref()) return say('Select a line with a reference');

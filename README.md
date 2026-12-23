@@ -147,9 +147,12 @@ Because of the life of Christ.
 
 @ II.A The oneness of the Body
 A study note on that point.
+
+@ Intro
+A study note before the first point; @ End puts one after the last.
 ```
 
-`ga` asks a question about the point you are on; in the study note, `ga` (`Ctrl-A` while typing) picks where a question is answered. `gA` writes a study note on a point, `Ctrl-J` starts the next question, `gd` a new session. Links follow their point when the outline is renumbered. The preview shows the study under each point, with unanswered questions at the top. `gy` then `h` makes a PDF of only the questions. Renaming or moving a message note takes its study note along.
+`ga` asks a question about the point you are on; in the study note, `ga` (`Ctrl-A` while typing) picks where a question is answered. `gA` writes a study note on a point, on the intro when the cursor is above the first point, or after the outline when it is on an empty line below the last one. Both lists of points also offer **Intro** and **End**, as do the phone's **+ Question** and **+ Study note**. `Ctrl-J` starts the next question, `gd` a new session. Links follow their point when the outline is renumbered. The preview shows the study under each point, with unanswered questions at the top. `gy` then `h` makes a PDF of only the questions. Renaming or moving a message note takes its study note along.
 
 **Themes.** `:theme` lists the themes and shows each one in the browser as you move; `Enter` uses it from then on, and `:theme sepia` switches directly. `n` makes your own from the one shown, and `e` changes it: a list of colors, font and sizes that the browser follows as you type. `Enter` on a line opens the Mac color wheel (or the font list). They are kept in `~/jot-notes/.themes`, and the one in use wins over `g:jot_theme`. The web app has its own `:theme` with the built-in ones.
 

@@ -45,6 +45,7 @@ html:has(body.live), body.live { height: auto; overflow: visible; }
 
 /* study sessions */
 .st { margin: 2px 0 4px calc(var(--shift) * 1.9rem); padding-left: .8rem; border-left: 2px solid var(--study); font-size: calc(var(--size) * .93); font-weight: 400; font-style: normal; color: var(--study-fg); }
+.st.end { margin-top: 1em; }
 .st b, #study b { font: 600 .8em var(--ui); color: var(--study); }
 .st .a, #study .a { opacity: .82; }
 .ln[data-fold] .st, .nostudy .st, .nostudy #study .lists { display: none; }

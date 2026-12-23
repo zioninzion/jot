@@ -200,7 +200,7 @@ export const lessons = [
     keys: [
       ['go', 'Open the matching study or jump back to the linked outline point.'],
       ['ga · Ctrl-A', 'In the message, ga asks about this point. In study, ga or Ctrl-A while typing selects where it is answered. Space selects several points and Enter confirms.'],
-      ['gA', 'Write a study note about a point, marked with @.'],
+      ['gA', 'Write a study note about a point, marked with @. Above the first point it goes with the intro (@ Intro), and on an empty line below the last one after the outline (@ End).'],
       ['gd · Ctrl-J', 'Start a dated study session or the next question. Enter before the link places the answer below.'],
       ['Show / Hide study', 'Click the preview button to show or hide the study material. Use g? in study for its own keys.'],
       ['gy then h', 'Make a questions-only PDF from the study note.'],

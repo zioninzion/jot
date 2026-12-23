@@ -1367,6 +1367,7 @@ endfunction
 "   ## 12/28/2026 7:00 PM                    a session
 "   Q1: Why ...? → I.A The Body is · II.A …  a question and where it is answered
 "   @ II.A The oneness of the Body           study notes on a point
+"   @ Intro   or   @ End                     before the first point, after the last
 " with the answer or the note on the lines below. The words after I.A find the point again
 " when the numbering of the outline changes.
 let s:question = '\C^\s*Q\d\+[:.]'
@@ -1439,16 +1440,35 @@ function! s:Points(lines) abort
   return l:out
 endfunction
 
+" The points, with a place before the first (link: Intro) and one after the last (End).
+" last 0 is above the whole note, and -1 below it
+function! s:Places(lines) abort
+  let l:points = s:Points(a:lines)
+  let l:intro = s:Filled(a:lines, empty(l:points) ? len(a:lines) : l:points[0].line - 1)
+  return [{'path': 'Intro', 'place': 'before the first point', 'line': max([1, l:intro]), 'last': l:intro, 'text': '', 'depth': 1}]
+        \ + l:points
+        \ + [{'path': 'End', 'place': 'after the last point', 'line': max([1, s:Filled(a:lines, len(a:lines))]), 'last': -1, 'text': '', 'depth': 1}]
+endfunction
+
+" The last line up to a:n that is not empty, or 0
+function! s:Filled(lines, n) abort
+  let l:n = a:n
+  while l:n > 0 && a:lines[l:n - 1] !~# '\S'
+    let l:n -= 1
+  endwhile
+  return l:n
+endfunction
+
 function! s:LinkText(point) abort
   let l:words = split(substitute(a:point.text, '[·→]', ' ', 'g'))
-  return a:point.path . ' ' . join(l:words[:5])
+  return trim(a:point.path . ' ' . join(l:words[:5]))
 endfunction
 
 " The point a link means now, or {}
 function! s:Resolve(link, points) abort
   let l:path = matchstr(a:link, '^\S\+')
   let l:words = s:Bare(a:link[len(l:path):])
-  let l:there = filter(copy(a:points), 'v:val.path ==# l:path')
+  let l:there = filter(copy(a:points), 'v:val.path ==# l:path || (has_key(v:val, "place") && v:val.path ==? l:path)')
   if l:words ==# ''
     return get(l:there, 0, {})
   endif
@@ -1508,7 +1528,7 @@ function! s:Overlay(note) abort
   if a:note ==# '' || !s:Exists(s:StudyOf(a:note))
     return l:out
   endif
-  let l:points = s:Points(s:Lines(a:note))
+  let l:points = s:Places(s:Lines(a:note))
   for l:b in s:Blocks(s:Lines(s:StudyOf(a:note)))
     let l:found = []
     for l:link in l:b.links
@@ -1521,7 +1541,7 @@ function! s:Overlay(note) abort
     endfor
     " the answer is shown at the first place only
     for l:p in l:found
-      call add(l:out.items, {'at': l:p.last, 'point': l:p.line, 'kind': l:b.kind, 'label': l:b.label, 'text': l:b.text, 'body': l:p is l:found[0] ? l:b.body : []})
+      call add(l:out.items, {'at': l:p.last, 'point': has_key(l:p, 'place') ? 0 : l:p.line, 'kind': l:b.kind, 'label': l:b.label, 'text': l:b.text, 'body': l:p is l:found[0] ? l:b.body : []})
     endfor
     if l:b.kind ==# 'q' && empty(l:b.links) && (l:b.text . join(l:b.body, '')) =~# '\S'
       call add(l:out.open, {'label': l:b.label, 'text': l:b.text, 'body': l:b.body})
@@ -1541,7 +1561,7 @@ endfunction
 
 " The point of the outline that the cursor is at, from either note, or {}
 function! s:PointHere() abort
-  let l:points = s:Points(s:Lines(s:MessageOf(expand('%:p'))))
+  let l:points = s:IsStudy() ? s:Places(s:Lines(s:MessageOf(expand('%:p')))) : s:Points(getline(1, '$'))
   if !s:IsStudy()
     let l:here = filter(l:points, 'v:val.line <= line(".")')
     return empty(l:here) ? {} : l:here[-1]
@@ -1564,6 +1584,16 @@ function! s:PointHere() abort
     endif
   endfor
   return {}
+endfunction
+
+" In the message note: where a study note written now goes. Above the first point that is the
+" intro; on an empty line below everything, the end
+function! s:PlaceHere() abort
+  let l:places = s:Places(getline(1, '$'))
+  if len(l:places) == 2 || line('.') < l:places[1].line
+    return l:places[0]
+  endif
+  return line('.') > l:places[-1].line ? l:places[-1] : s:PointHere()
 endfunction
 
 " Go to a note's window, or open it beside this one
@@ -1595,7 +1625,7 @@ endfunction
 
 " Bring the links up to date with the outline
 function! s:Relink() abort
-  let l:points = s:Points(s:Lines(s:MessageOf(expand('%:p'))))
+  let l:points = s:Places(s:Lines(s:MessageOf(expand('%:p'))))
   let l:moved = 0
   for l:b in s:Blocks(getline(1, '$'))
     let l:links = map(copy(l:b.links), {_, link -> [s:Resolve(link, l:points), link]})
@@ -1635,21 +1665,24 @@ function! s:GoStudy() abort
     endif
     return
   endif
+  let l:place = s:PlaceHere()
   if !s:OpenStudy()
     return
   endif
-  let l:points = s:Points(s:Lines(s:MessageOf(expand('%:p'))))
+  let l:points = s:Places(s:Lines(s:MessageOf(expand('%:p'))))
   let l:blocks = s:Blocks(getline(1, '$'))
   if empty(l:blocks)
     call s:NextQuestion()
     startinsert!
     return
   endif
-  for l:b in empty(l:point) ? [] : l:blocks
-    if !empty(filter(copy(l:b.links), 's:Resolve(v:val, l:points) == l:point'))
-      call cursor(l:b.line, 1)
-      return
-    endif
+  for l:at in [l:place] + (empty(l:point) ? [] : [l:point])
+    for l:b in l:blocks
+      if !empty(filter(copy(l:b.links), 's:Resolve(v:val, l:points) == l:at'))
+        call cursor(l:b.line, 1)
+        return
+      endif
+    endfor
   endfor
 endfunction
 
@@ -1746,12 +1779,10 @@ function! s:StudyNote() abort
     call s:PickPoints('s')
     return
   endif
-  let l:point = s:PointHere()
-  if empty(l:point)
-    call s:Warn('put the cursor on a point')
-  elseif s:OpenStudy()
+  let l:place = s:PlaceHere()
+  if s:OpenStudy()
     call cursor(line('$'), 1)
-    call s:AddStudyNote([l:point])
+    call s:AddStudyNote([l:place])
   endif
 endfunction
 
@@ -1767,17 +1798,22 @@ function! s:AddStudyNote(points) abort
 endfunction
 
 function! s:PickPoints(for) abort
-  let l:points = s:Points(s:Lines(s:MessageOf(expand('%:p'))))
-  if empty(l:points)
-    call s:Warn('the message note has no outline points')
+  let l:points = s:Places(s:Lines(s:MessageOf(expand('%:p'))))
+  if !s:Exists(s:MessageOf(expand('%:p')))
+    call s:Warn('its message note is gone')
     return
   endif
   let s:linking = a:for
   let s:origin = [bufnr('%'), line('.'), getline('.')]
   let l:lines = s:Lines(s:MessageOf(expand('%:p')))
   let l:items = map(l:points, {_, p -> {'on': 0, 'note': 1, 'ref': '', 'mark': '', 'out': [1], 'point': p,
-        \ 'label': repeat('  ', p.depth - 1), 'text': [matchstr(l:lines[p.line - 1], s:marker) . ' ' . p.text] + map(l:lines[p.line : p.last - 1], 'trim(v:val)')}})
+        \ 'label': repeat('  ', p.depth - 1), 'text': has_key(p, 'place') ? [p.path . ': ' . p.place] : [matchstr(l:lines[p.line - 1], s:marker) . ' ' . p.text] + map(l:lines[p.line : p.last - 1], 'trim(v:val)')}})
   call s:ShowPicker(l:items, 0, (a:for ==# 'q' ? 'Answered at' : 'Study note on') . ' · Space picks several · Enter · Esc', '')
+  if len(l:points) > 2
+    " start on the first point; Intro is above it
+    let s:pick.at = 1
+    call s:DrawPicker()
+  endif
 endfunction
 
 " What was picked in s:PickPoints
@@ -2563,7 +2599,7 @@ let s:study_help = [
       \ 'STUDY NOTE',
       \ '  go       to the point in the outline, and back',
       \ '  ga       where it is answered: pick points from the outline',
-      \ '  gA       a study note on a point',
+      \ '  gA       a study note on a point, or on the intro or the end',
       \ '  gd       a new session, with the date',
       \ '  gy       share: copy, PDF, or a handout with only the questions',
       \ '  Ctrl-J   next question',

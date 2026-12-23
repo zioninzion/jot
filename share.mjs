@@ -1,0 +1,54 @@
+// Sharing a note: the clipboard (rich text), and PDF, which print.mjs lays out.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, readFile, writeFile, rm, access, mkdir } from 'node:fs/promises';
+import { tmpdir, homedir } from 'node:os';
+import { join } from 'node:path';
+import { FIND } from './src/render.js';
+import { page, plain } from './src/formatted.js';
+export { page, plain };
+import { printPage } from './print.mjs';
+
+const run = promisify(execFile);
+const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'];
+
+const COPY = `ObjC.import('AppKit');function run([html,rtf,txt,name]){
+const read=p=>$.NSData.dataWithContentsOfFile(p);
+const pb=name?$.NSPasteboard.pasteboardWithName(name):$.NSPasteboard.generalPasteboard;pb.clearContents;
+return [[rtf,'public.rtf'],[html,'public.html'],[txt,'public.utf8-plain-text']].every(([p,t])=>pb.setDataForType(read(p),t))}`;
+
+export async function share(kind, lines) {
+  const dir = await mkdtemp(join(tmpdir(), 'jot-'));
+  const at = (f) => join(dir, f);
+  try {
+    lines = lines.filter((l) => !FIND.test(l)); // quotes still to be found
+    await writeFile(at('n.html'), page(lines));
+    await writeFile(at('n.txt'), plain(lines));
+    await run('/usr/bin/textutil', ['-convert', 'rtf', '-output', at('n.rtf'), at('n.html')]);
+    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', COPY, at('n.html'), at('n.rtf'), at('n.txt'), process.env.JOT_PASTEBOARD || '']);
+    if (stdout.trim() !== 'true') throw new Error('the clipboard did not take the note');
+    return { said: 'note copied; paste it anywhere' };
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
+}
+
+/** list: [{lines, title}]; saved in Downloads under `name`, never over another file */
+export async function pdf(list, name, options, download = false) {
+  let chrome;
+  for (const c of CHROME) if (!chrome && await access(c).then(() => 1, () => 0)) chrome = c;
+  if (!chrome) throw new Error('making a PDF needs Chrome, Edge or Brave');
+  const dir = await mkdtemp(join(tmpdir(), 'jot-'));
+  const at = (f) => join(dir, f);
+  try {
+    await writeFile(at('n.html'), await printPage(list, options));
+    const out = download ? dir : process.env.JOT_PDF || join(homedir(), 'Downloads');
+    await mkdir(out, { recursive: true });
+    name = name.replace(/[/:\\]/g, '-').slice(0, 80).trim() || 'note';
+    let file = join(out, name + '.pdf');
+    for (let n = 2; await access(file).then(() => 1, () => 0); n++) file = join(out, `${name} ${n}.pdf`);
+    await run(chrome, ['--headless', '--no-first-run', `--user-data-dir=${at('chrome')}`, '--no-pdf-header-footer', `--print-to-pdf=${file}`, 'file://' + at('n.html')], { timeout: 60000 });
+    if (download) return await readFile(file);
+    await access(file);
+    return { said: 'saved ' + file.replace(homedir(), '~'), reveal: file };
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); }
+}

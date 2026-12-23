@@ -1,0 +1,527 @@
+// jot as a Mac app: the live preview, with Vim as a strip of a few lines below it.
+// The app runs bin/jot in a terminal of its own and hands the bytes to dist/term.html
+// (xterm.js) directly, so nothing on the network can reach the terminal. The preview is the
+// page live.mjs serves, on a port the app picks. bin/app builds and opens it.
+import Cocoa
+import WebKit
+
+let info = Bundle.main.infoDictionary ?? [:]
+let root = info["JotRoot"] as? String ?? ""
+// `jot app ls grace` leaves its words in a file here; files from anywhere else are notes to open
+let inbox = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/jot/open").resolvingSymlinksInPath()
+
+// ── the look of Terminal ─────────────────────────────────────────────────
+struct Look {
+  var theme: [String: String] = ["background": "#1e1e1e", "foreground": "#e6e6e6"]
+  var font = "Menlo", size = 13.0, meta = true
+
+  /// Font and colors of the profile Terminal opens with
+  init() {
+    guard let all = UserDefaults(suiteName: "com.apple.Terminal"), let name = all.string(forKey: "Default Window Settings"),
+          let set = (all.dictionary(forKey: "Window Settings")?[name]) as? [String: Any] else { return }
+    func read<T: NSObject & NSCoding>(_ key: String, _ type: T.Type) -> T? {
+      guard let data = set[key] as? Data else { return nil }
+      return try? NSKeyedUnarchiver.unarchivedObject(ofClass: type, from: data)
+    }
+    func color(_ key: String, _ to: String) {
+      guard let c = read(key, NSColor.self)?.usingColorSpace(.sRGB) else { return }
+      theme[to] = String(format: "#%02x%02x%02x", Int(round(c.redComponent * 255)), Int(round(c.greenComponent * 255)), Int(round(c.blueComponent * 255)))
+    }
+    color("BackgroundColor", "background"); color("TextColor", "foreground"); color("CursorColor", "cursor"); color("SelectionColor", "selectionBackground")
+    for c in ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"] {
+      color("ANSI\(c)Color", c.lowercased()); color("ANSIBright\(c)Color", "bright\(c)")
+    }
+    if theme["cursor"] == nil { theme["cursor"] = theme["foreground"] }
+    if let f = read("Font", NSFont.self) { if !f.fontName.hasPrefix(".") { font = f.fontName } else { font = "ui-monospace" }; size = Double(f.pointSize) }
+    meta = set["useOptionAsMetaKey"] as? Bool ?? false
+  }
+}
+
+// ── a program in a terminal ──────────────────────────────────────────────
+final class Pty {
+  let fd: Int32, pid: pid_t
+  var onData: ((Data) -> Void)?, onEnd: ((Int32) -> Void)?
+  private(set) var ended = false
+  private let source: DispatchSourceRead
+  private let out = DispatchQueue(label: "jot.pty.write")
+
+  init?(_ argv: [String], env: [String: String], cols: Int, rows: Int) {
+    var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0), master: Int32 = -1
+    // everything is made ready first: between fork and exec only plain system calls are safe
+    var args = argv.map { strdup($0) } + [nil], vars = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { args.forEach { free($0) }; vars.forEach { free($0) } }
+    let home = strdup(NSHomeDirectory()); defer { free(home) }
+    let child = forkpty(&master, nil, nil, &size)
+    if child < 0 { return nil }
+    if child == 0 {
+      for f in 3..<Int32(1024) { close(f) }
+      chdir(home)
+      execve(args[0], &args, &vars)
+      _exit(127)
+    }
+    fd = master; pid = child
+    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+    source.setEventHandler { [weak self] in self?.read() }
+    source.setCancelHandler { [fd] in close(fd) }
+    source.resume()
+  }
+  private func read() {
+    var buf = [UInt8](repeating: 0, count: 65536)
+    let n = Darwin.read(fd, &buf, buf.count)
+    if n > 0 { onData?(Data(buf[0..<n])); return }
+    if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
+    ended = true
+    source.cancel()
+    let pid = self.pid
+    DispatchQueue.global().async {
+      var status: Int32 = 0
+      waitpid(pid, &status, 0)
+      DispatchQueue.main.async { self.onEnd?((status & 0x7f) == 0 ? (status >> 8) & 0xff : 128) }
+    }
+  }
+  func write(_ data: Data) {
+    if ended { return }
+    out.async { [fd] in
+      data.withUnsafeBytes { p in
+        var at = 0
+        while at < p.count {
+          let n = Darwin.write(fd, p.baseAddress! + at, p.count - at)
+          if n > 0 { at += n } else if errno != EINTR && errno != EAGAIN { return }
+        }
+      }
+    }
+  }
+  func resize(cols: Int, rows: Int) {
+    var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
+    if !ended { _ = ioctl(fd, TIOCSWINSZ, &size) }
+  }
+}
+
+func freePort() -> Int {
+  let s = socket(AF_INET, SOCK_STREAM, 0); defer { close(s) }
+  var a = sockaddr_in(), len = socklen_t(MemoryLayout<sockaddr_in>.size)
+  a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
+  return withUnsafeMutablePointer(to: &a) { p in
+    p.withMemoryRebound(to: sockaddr.self, capacity: 1) { q in
+      bind(s, q, len) == 0 && getsockname(s, q, &len) == 0
+    } ? Int(UInt16(bigEndian: p.pointee.sin_port)) : 4748
+  }
+}
+
+/// Serves the built pages in dist/ to the terminal half
+final class Files: NSObject, WKURLSchemeHandler {
+  func webView(_ w: WKWebView, start task: WKURLSchemeTask) {
+    let url = task.request.url!, base = URL(fileURLWithPath: root + "/dist").resolvingSymlinksInPath()
+    let file = base.appendingPathComponent(url.path).resolvingSymlinksInPath()
+    guard file.path.hasPrefix(base.path + "/"), let data = try? Data(contentsOf: file) else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+    let type = ["html": "text/html", "js": "text/javascript", "css": "text/css"][file.pathExtension] ?? "application/octet-stream"
+    task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type + "; charset=utf-8"])!)
+    task.didReceive(data); task.didFinish()
+  }
+  func webView(_ w: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+#if TEST
+typealias WindowKind = TestWindow
+#else
+typealias WindowKind = NSWindow
+#endif
+
+// ── one window ───────────────────────────────────────────────────────────
+final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSSplitViewDelegate {
+  static var all: [JotWindow] = []
+  let term: WKWebView, preview: WKWebView, split = NSSplitView(), port = freePort(), args: [String], look = Look()
+  var pty: Pty?, waiting = Data(), drawing = false, closing = false, started = Date(), titles: NSKeyValueObservation?
+  var tall = false, windows = 1, others = 2, cell = 16.0, placing = false, snap: DispatchWorkItem?
+  var onClosed: (() -> Void)?
+
+  init(_ args: [String]) {
+    self.args = args
+    let config = WKWebViewConfiguration()
+    config.setURLSchemeHandler(Files(), forURLScheme: "jot-app")
+    term = WKWebView(frame: .zero, configuration: config)
+    preview = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
+    let window = WindowKind(contentRect: NSRect(x: 0, y: 0, width: min(1500, screen.width * 0.92), height: min(950, screen.height * 0.9)),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window.collectionBehavior.insert(.fullScreenPrimary)
+    super.init(window: window)
+    config.userContentController.add(Weak(self), name: "jot")
+    window.title = "jot"; window.delegate = self; window.isReleasedWhenClosed = false
+    window.minSize = NSSize(width: 500, height: 300); window.tabbingIdentifier = "jot"
+    window.center(); window.setFrameAutosaveName("jot")
+    if let last = JotWindow.all.last?.window { window.setFrameOrigin(NSPoint(x: last.frame.minX + 24, y: last.frame.minY - 24)) }
+    split.isVertical = false; split.dividerStyle = .thin; split.delegate = self
+    split.addArrangedSubview(preview); split.addArrangedSubview(term)
+    window.contentView = split
+    split.layoutSubtreeIfNeeded()
+    layout()
+    for v in [term, preview] { v.navigationDelegate = self; v.uiDelegate = self; v.underPageBackgroundColor = NSColor(white: 0.08, alpha: 1); v.setValue(false, forKey: "drawsBackground") }
+    window.backgroundColor = .windowBackgroundColor
+    window.titlebarSeparatorStyle = .none
+    if #available(macOS 26.0, *) { installPreviewTools() }
+    titles = preview.observe(\.title) { [weak self] v, _ in self?.window?.title = v.title.flatMap { $0.isEmpty ? nil : $0.replacingOccurrences(of: ".md", with: "") } ?? "jot" }
+    JotWindow.all.append(self)
+    term.load(URLRequest(url: URL(string: "jot-app://app/term.html")!))
+    showPreview()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  // Native buttons float above the document and never send text into Vim.
+  @available(macOS 26.0, *)
+  private func installPreviewTools() {
+    let glass = NSGlassEffectView()
+    glass.cornerRadius = 21
+    if #available(macOS 27.0, *) { glass.effectIsInteractive = true }
+    let row = NSStackView()
+    row.orientation = .horizontal
+    row.spacing = 0
+    row.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
+    let items: [(String, String, Selector)] = [
+      ("folder", "Browse Notes (⌘O)", #selector(App.listNotes)),
+      ("square.and.pencil", "New Note (⌘N)", #selector(App.newNote)),
+      ("textformat.size", "Reading Settings", #selector(readingSettings))
+    ]
+    for (symbol, label, action) in items {
+      let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+      let button = NSButton(image: image, target: action == #selector(readingSettings) ? self : NSApp.delegate, action: action)
+      button.isBordered = false
+      button.imagePosition = .imageOnly
+      button.toolTip = label
+      button.widthAnchor.constraint(equalToConstant: 38).isActive = true
+      button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+      row.addArrangedSubview(button)
+    }
+    glass.contentView = row
+    preview.addSubview(glass)
+    glass.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      glass.topAnchor.constraint(equalTo: preview.topAnchor, constant: 12),
+      glass.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -16),
+      glass.widthAnchor.constraint(equalToConstant: 124),
+      glass.heightAnchor.constraint(equalToConstant: 42)
+    ])
+  }
+  @objc private func readingSettings(_ sender: Any?) {
+    preview.evaluateJavaScript("document.querySelector('#reading summary')?.click()")
+  }
+  func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+    if #available(macOS 26.0, *), w === preview {
+      w.evaluateJavaScript("document.documentElement.classList.add('native-tools')")
+    }
+  }
+
+  /// The page is there once a note is open in Vim
+  func showPreview() {
+    let url = URL(string: "http://127.0.0.1:\(port)/")!
+    URLSession.shared.dataTask(with: url) { [weak self] _, r, e in
+      #if TEST
+      if let e { print("preview:", (e as NSError).code, e.localizedDescription) }
+      #endif
+      let up = (r as? HTTPURLResponse)?.statusCode == 200
+      DispatchQueue.main.asyncAfter(deadline: .now() + (up ? 0 : 0.25)) {
+        guard let self, !self.closing else { return }
+        if up { self.preview.load(URLRequest(url: url)) } else { self.showPreview() }
+      }
+    }.resume()
+  }
+
+  var fontSize: Double {
+    get { let n = UserDefaults.standard.double(forKey: "size"); return n > 0 ? n : look.size }
+    set { UserDefaults.standard.set(newValue, forKey: "size"); term.evaluateJavaScript("size(\(newValue))") }
+  }
+
+  // messages from the terminal page
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard let d = m.body as? [String: Any] else { return }
+    if let c = d["cell"] as? Double, c > 4 { cell = c; layout() }
+    if let r = d["room"] as? String { return room(r) }
+    if d["loaded"] != nil {
+      call("start(look)", ["look": ["theme": look.theme, "font": look.font, "size": fontSize, "meta": look.meta] as [String: Any]])
+    } else if let s = d["data"] as? String { pty?.write(Data(s.utf8)) }
+    else if let b = d["binary"] as? String, let data = Data(base64Encoded: b) { pty?.write(data) }
+    else if let cols = d["cols"] as? Int, let rows = d["rows"] as? Int {
+      if d["ready"] != nil && pty == nil { run(cols, rows) } else { pty?.resize(cols: cols, rows: rows) }
+    }
+  }
+  // ── the height of the strip ──
+  /// Lines of the note to show; dragging the divider changes it
+  var lines: Int {
+    get { let n = UserDefaults.standard.integer(forKey: "lines"); return n > 0 ? n : 5 }
+    set { UserDefaults.standard.set(newValue, forKey: "lines") }
+  }
+  let edges = 16.0 // around the text, see term.css
+  func layout() {
+    if preview.isHidden { return }
+    let most = split.bounds.height * 0.7, rows = tall ? 28 : windows * lines + others
+    placing = true
+    split.setPosition(split.bounds.height - split.dividerThickness - min(most, Double(rows) * cell + edges), ofDividerAt: 0)
+    placing = false
+  }
+  func splitView(_ s: NSSplitView, shouldAdjustSizeOfSubview v: NSView) -> Bool { v !== term }
+  func splitViewDidResizeSubviews(_ n: Notification) {
+    // the user moved the divider: whole lines, and remembered
+    guard n.userInfo?["NSSplitViewDividerIndex"] != nil, mouseDown(), !placing, !tall, !preview.isHidden else { return }
+    lines = max(1, Int(((term.frame.height - edges) / cell - Double(others)) / Double(windows) + 0.5))
+    snap?.cancel()
+    let w = DispatchWorkItem { [weak self] in self?.layout() }
+    snap = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+  }
+  var mouseDown = { NSEvent.pressedMouseButtons & 1 == 1 }
+  func room(_ s: String) {
+    tall = s == "tall"
+    let n = s.split(separator: ";").compactMap { Int($0) }
+    if n.count == 2 { windows = max(1, min(n[0], 6)); others = max(0, min(n[1], 12)) }
+    layout()
+  }
+
+  func call(_ js: String, _ with: [String: Any] = [:], then: (() -> Void)? = nil) {
+    term.callAsyncJavaScript("await " + js, arguments: with, in: nil, in: .page) { _ in then?() }
+  }
+
+  func run(_ cols: Int, _ rows: Int) {
+    var env = ProcessInfo.processInfo.environment
+    env["TERM"] = "xterm-256color"; env["TERM_PROGRAM"] = "jot"; env["JOT_WINDOW"] = String(port)
+    if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
+    // a login shell, for the PATH set there: Finder starts apps without it
+    let shell = env["SHELL"].flatMap { $0.hasSuffix("zsh") || $0.hasSuffix("bash") ? $0 : nil } ?? "/bin/zsh"
+    started = Date()
+    pty = Pty([shell, "-l", "-i", "-c", "exec \"$0\" \"$@\"", root + "/bin/jot"] + args, env: env, cols: cols, rows: rows)
+    guard let pty else { return }
+    pty.onData = { [weak self] d in self?.waiting.append(d); self?.draw() }
+    pty.onEnd = { [weak self] status in
+      guard let self else { return }
+      if status != 0 && !self.closing && Date().timeIntervalSince(self.started) < 5 {
+        self.waiting.append(Data("\r\n\u{1b}[2mjot stopped (\(status)). Close this window with Cmd-W.\u{1b}[0m\r\n".utf8)); self.draw()
+      } else { self.shut() }
+    }
+    window?.makeFirstResponder(term)
+  }
+  func draw() {
+    if drawing || waiting.isEmpty { return }
+    drawing = true
+    let part = waiting.base64EncodedString(); waiting = Data()
+    call("put(part)", ["part": part]) { [weak self] in self?.drawing = false; self?.draw() }
+  }
+
+  // ── closing: Vim saves and quits first ──
+  func windowShouldClose(_ w: NSWindow) -> Bool { finish(); return false }
+  func finish() {
+    guard let pty, !pty.ended else { return shut() }
+    if closing { return }
+    closing = true
+    pty.write(Data([0x1b])) // out of a list or a question
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { pty.write(Data([0x1c, 0x0e]) + Data(":wqa\r".utf8)) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      guard let self, !pty.ended, let w = self.window else { return }
+      let a = NSAlert()
+      a.messageText = "Vim did not quit"; a.informativeText = "Something in it is not saved, or it is asking a question."
+      a.addButton(withTitle: "Go Back"); a.addButton(withTitle: "Close Anyway")
+      a.beginSheetModal(for: w) { r in
+        self.closing = false
+        if r == .alertSecondButtonReturn { kill(pty.pid, SIGHUP); self.shut() } else { delegate.quitting = false }
+      }
+    }
+  }
+  func shut() {
+    closing = true
+    term.configuration.userContentController.removeAllScriptMessageHandlers()
+    preview.stopLoading(); preview.loadHTMLString("", baseURL: nil)
+    window?.orderOut(nil); window?.close()
+    JotWindow.all.removeAll { $0 === self }
+    (NSApp.delegate as? App)?.closed()
+  }
+
+  // ── links open in the browser ──
+  func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? { outside(a.request.url); return nil }
+  func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    let u = a.request.url
+    if u?.scheme == "jot-app" || u?.absoluteString == "about:blank" || (u?.host == "127.0.0.1" && u?.port == port) { return decisionHandler(.allow) }
+    if a.navigationType == .linkActivated { outside(u) }
+    decisionHandler(.cancel)
+  }
+  func outside(_ u: URL?) { if let u, ["http", "https", "mailto"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) } }
+
+  func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { 100 }
+  func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { s.bounds.height - cell - edges }
+  func windowDidBecomeKey(_ n: Notification) { window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()") }
+
+  // ── menu ──
+  @objc func copyText(_ s: Any?) {
+    term.evaluateJavaScript("picked()") { r, _ in
+      if let t = r as? String, !t.isEmpty { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t, forType: .string) }
+      else { NSApp.sendAction(#selector(NSText.copy(_:)), to: self.preview, from: s) }
+    }
+  }
+  @objc func pasteText(_ s: Any?) { if let t = NSPasteboard.general.string(forType: .string) { call("paste(t)", ["t": t]) } }
+  @objc func bigger(_ s: Any?) { fontSize = min(40, fontSize + 1) }
+  @objc func smaller(_ s: Any?) { fontSize = max(8, fontSize - 1) }
+  @objc func normal(_ s: Any?) { fontSize = look.size }
+  @objc func fullScreen(_ s: Any?) { window?.toggleFullScreen(s) }
+  @objc func togglePreview(_ s: Any?) { preview.isHidden.toggle(); split.adjustSubviews(); layout() }
+}
+/// WebKit keeps its message handler alive; this keeps it from keeping the window
+final class Weak: NSObject, WKScriptMessageHandler {
+  weak var to: WKScriptMessageHandler?
+  init(_ to: WKScriptMessageHandler) { self.to = to }
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { to?.userContentController(c, didReceive: m) }
+}
+
+// The guide has its own responder chain. Practice keys never reach the note's PTY.
+final class Tutorial: NSWindowController, WKScriptMessageHandler {
+  let view: WKWebView
+  init() {
+    let config = WKWebViewConfiguration()
+    config.setURLSchemeHandler(Files(), forURLScheme: "jot-app")
+    let progress = UserDefaults.standard.dictionary(forKey: "tutorialProgress") ?? [:]
+    if let data = try? JSONSerialization.data(withJSONObject: progress), let json = String(data: data, encoding: .utf8) {
+      config.userContentController.addUserScript(WKUserScript(source: "window.jotProgress = " + json, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    view = WKWebView(frame: .zero, configuration: config)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 700),
+                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+    super.init(window: window)
+    config.userContentController.add(Weak(self), name: "tutorial")
+    window.title = "Jot Tutorial"
+    window.titlebarSeparatorStyle = .none
+    window.isReleasedWhenClosed = false
+    window.tabbingMode = .disallowed
+    window.minSize = NSSize(width: 560, height: 430)
+    window.contentView = view
+    window.center()
+    window.setFrameAutosaveName("JotTutorial")
+    view.load(URLRequest(url: URL(string: "jot-app://app/tutorial.html")!))
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard m.frameInfo.isMainFrame else { return }
+    if let state = m.body as? [String: String] {
+      UserDefaults.standard.set(state, forKey: "tutorialProgress")
+    } else if m.body as? String == "close" { close() }
+  }
+}
+
+// ── the app ──────────────────────────────────────────────────────────────
+final class App: NSObject, NSApplicationDelegate {
+  var opened = false, quitting = false
+  lazy var tutorial = Tutorial()
+
+  @objc func showTutorial(_ sender: Any?) {
+    UserDefaults.standard.set(true, forKey: "skipTutorialOffer")
+    tutorial.showWindow(nil)
+    tutorial.window?.makeFirstResponder(tutorial.view)
+  }
+
+  func offerTutorial() {
+    guard !UserDefaults.standard.bool(forKey: "skipTutorialOffer"),
+          let window = JotWindow.all.last?.window else { return }
+    let offer = NSAlert()
+    offer.messageText = "Welcome to Jot"
+    offer.informativeText = "Would you like a guided tour? Practice outlining, finding verses and using shortcuts without changing your notes. You can always return through Help → Jot Tutorial."
+    offer.addButton(withTitle: "Start Tutorial")
+    offer.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+    offer.showsSuppressionButton = true
+    offer.suppressionButton?.title = "Don’t ask again"
+    offer.beginSheetModal(for: window) { answer in
+      if answer == .alertFirstButtonReturn { self.showTutorial(nil) }
+      else if offer.suppressionButton?.state == .on {
+        UserDefaults.standard.set(true, forKey: "skipTutorialOffer")
+      }
+    }
+  }
+
+  func applicationWillFinishLaunching(_ n: Notification) {
+    UserDefaults.standard.set(false, forKey: "ApplePressAndHoldEnabled") // hold j to go down, no accent menu
+    NSApp.mainMenu = menu()
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+      // the menu's keys first: xterm.js would take Cmd-Return for a plain Return and send it to Vim
+      if e.modifierFlags.contains(.command), e.window?.windowController is JotWindow, NSApp.mainMenu?.performKeyEquivalent(with: e) == true { return nil }
+      // the preview takes no typing: keys go to Vim even after a click there
+      if let c = e.window?.windowController as? JotWindow, !e.modifierFlags.contains(.command),
+         let v = e.window?.firstResponder as? NSView, v.isDescendant(of: c.preview) { e.window?.makeFirstResponder(c.term) }
+      return e
+    }
+  }
+  func applicationDidFinishLaunching(_ n: Notification) {
+    if !opened { open([]) }
+    #if TEST
+    Test.run()
+    #else
+    offerTutorial()
+    #endif
+  }
+  func open(_ args: [String]) {
+    opened = true
+    let w = JotWindow(args)
+    #if TEST
+    // drawn like a visible window, but not seen or in the way
+    w.window?.alphaValue = 0.01; w.window?.ignoresMouseEvents = true; w.window?.level = .floating
+    w.window?.orderFrontRegardless(); w.window?.makeKey()
+    #else
+    w.showWindow(nil); NSApp.activate()
+    #endif
+  }
+  func application(_ a: NSApplication, openFiles files: [String]) {
+    for f in files {
+      let url = URL(fileURLWithPath: f).resolvingSymlinksInPath()
+      if url.deletingLastPathComponent().path == inbox.path {
+        let words = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? FileManager.default.removeItem(at: url)
+        open(words.split(separator: "\0", omittingEmptySubsequences: true).map(String.init))
+      } else { open([url.path]) }
+    }
+    a.reply(toOpenOrPrint: .success)
+  }
+  func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { open([]) }; return true }
+  func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
+  func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
+    if JotWindow.all.isEmpty { return .terminateNow }
+    // each Vim saves first; the last window to close quits
+    quitting = true
+    JotWindow.all.forEach { $0.finish() }
+    return JotWindow.all.isEmpty ? .terminateNow : .terminateCancel
+  }
+  func closed() { if quitting && JotWindow.all.isEmpty { NSApp.terminate(nil) } }
+
+  @objc func newNote(_ s: Any?) { open([]) }
+  @objc func listNotes(_ s: Any?) { open(["ls"]) }
+
+  func menu() -> NSMenu {
+    let bar = NSMenu()
+    func add(_ title: String, _ items: [(String, Selector?, String)?]) -> NSMenu {
+      let top = NSMenuItem(), m = NSMenu(title: title)
+      for i in items {
+        guard let (name, action, key) = i else { m.addItem(.separator()); continue }
+        m.addItem(withTitle: name, action: action, keyEquivalent: key)
+      }
+      top.submenu = m; bar.addItem(top); return m
+    }
+    _ = add("jot", [("About jot", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), nil, ("Hide jot", #selector(NSApplication.hide(_:)), "h"), nil, ("Quit jot", #selector(NSApplication.terminate(_:)), "q")])
+    _ = add("File", [("New Note", #selector(newNote), "n"), ("Notes…", #selector(listNotes), "o"), nil, ("Close", #selector(NSWindow.performClose(_:)), "w")])
+    _ = add("Edit", [("Copy", #selector(JotWindow.copyText), "c"), ("Paste", #selector(JotWindow.pasteText), "v")])
+    _ = add("View", [("Bigger", #selector(JotWindow.bigger), "+"), ("Smaller", #selector(JotWindow.smaller), "-"), ("Normal Size", #selector(JotWindow.normal), "0"), nil,
+                     ("Show or Hide Preview", #selector(JotWindow.togglePreview), "\\"), ("Full Screen", #selector(JotWindow.fullScreen), "\r")])
+    NSApp.windowsMenu = add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
+    NSApp.helpMenu = add("Help", [("Jot Tutorial", #selector(showTutorial), "")])
+    return bar
+  }
+}
+
+let delegate = App()
+@main enum Main {
+  static func main() {
+    #if TEST
+    let app = TestApplication.shared
+    #else
+    let app = NSApplication.shared
+    #endif
+    app.delegate = delegate
+    #if TEST
+    app.setActivationPolicy(.accessory)
+    #else
+    app.setActivationPolicy(.regular)
+    #endif
+    app.run()
+  }
+}

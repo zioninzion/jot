@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>jot</title>
+<meta name="theme-color" content="#0d0d0c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>
+  // apply theme/font before first paint (no flash)
+  try {
+    var s = JSON.parse(localStorage.getItem('lw.settings') || '{}'), d = document.documentElement;
+    d.dataset.theme = s.theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : s.theme || 'dark';
+    if (s.fontCss) d.style.setProperty('--font', s.fontCss);
+    if (s.size) d.style.setProperty('--size', s.size + 'px');
+    if (s.lh) d.style.setProperty('--lh', s.lh);
+    if (s.width) d.style.setProperty('--w', s.width + 'ch');
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/glass.css">
+</head>
+<body>
+<nav id="tools" aria-label="Editor tools"></nav>
+<div id="app">
+  <aside id="outline" tabindex="0" aria-label="Outline"></aside>
+  <main id="ed"></main>
+</div>
+<div id="crumbbar"><span id="crumb"></span><span id="dot"></span></div>
+<div id="msg" hidden></div>
+<div id="pop" hidden></div>
+<div id="overlay" hidden></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

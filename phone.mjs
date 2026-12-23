@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// jot on the phone: serves dist/phone.html and syncs the notes folder. Listens on this Mac
+// only; `tailscale serve` puts it on the tailnet with HTTPS and says who is asking, and only
+// this Mac's own Tailscale user is answered (or $JOT_PHONE_USER instead). Set up by bin/phone.
+import { homedir } from 'node:os';
+import { library } from './library.mjs';
+import { pdf } from './share.mjs';
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import * as trash from './trash.mjs';
+import { NOTES, inside, isNote } from './trash.mjs';
+
+const ROOT = fileURLToPath(new URL('.', import.meta.url)), DIST = join(ROOT, 'dist');
+const PORT = +process.env.PORT || 4749;
+const TEST = process.env.JOT_PHONE_TEST === '1'; // answer localhost without Tailscale
+const run = promisify(execFile), zip = promisify(gzip);
+const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
+const pad = (n) => String(n).padStart(2, '0');
+
+/* who may ask */
+let me, asked = 0;
+async function self() {
+  if (!me && Date.now() - asked > 5000) {
+    asked = Date.now();
+    for (const bin of ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']) {
+      try {
+        const s = JSON.parse((await run(bin, ['status', '--json'], { maxBuffer: 1 << 26 })).stdout);
+        // $JOT_PHONE_USER: the one account to answer, when this Mac is signed in to another
+        const login = process.env.JOT_PHONE_USER || s.User?.[s.Self.UserID]?.LoginName, host = s.Self.DNSName?.replace(/\.$/, '');
+        if (login && host) { me = { login, host }; break; }
+      } catch { /* not there, or not running */ }
+    }
+  }
+  return me;
+}
+async function allowed(req) {
+  if (TEST) return /^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host || '');
+  const m = await self();
+  return !!m && (req.headers.host || '').replace(/:\d+$/, '') === m.host && req.headers['tailscale-user-login'] === m.login;
+}
+
+/* the notes folder */
+const read = (p) => readFile(join(NOTES, p), 'utf8').catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
+async function write(p, text) {
+  if (!isNote(p)) throw new Error('not a note name: ' + p);
+  const file = join(NOTES, p);
+  await mkdir(dirname(file), { recursive: true });
+  if (!await inside(p)) throw new Error('outside the notes folder: ' + p);
+  const temp = join(dirname(file), `.phone-${process.pid}.swx`); // a name the backup skips
+  await writeFile(temp, text);
+  await rename(temp, file);
+  backUp();
+}
+let timer;
+// A minute after the last change. Only the version history: macOS keeps background jobs out of
+// iCloud Drive, so that copy is made when `jot` is next started.
+function backUp() {
+  clearTimeout(timer);
+  timer = setTimeout(() => spawn(join(ROOT, 'bin/backup'), ['history'], { stdio: 'ignore' }).on('error', () => {}), 60000);
+}
+
+const seen = new Map(); // path -> {stamp, rev, text, mtime}
+async function allNotes() {
+  const out = new Map();
+  for (const p of await readdir(NOTES, { recursive: true })) {
+    if (!isNote(p)) continue;
+    const s = await stat(join(NOTES, p)).catch(() => null);
+    if (!s?.isFile() || s.size > 5e6) continue;
+    const stamp = `${s.mtimeMs} ${s.size} ${s.ino}`;
+    let n = seen.get(p);
+    if (n?.stamp !== stamp) {
+      const text = await read(p);
+      if (text === null) continue;
+      n = { stamp, text, rev: hash(text), mtime: s.mtimeMs };
+    }
+    out.set(p, n);
+  }
+  seen.clear();
+  for (const [p, n] of out) seen.set(p, n);
+  return out;
+}
+
+/** One edit made on the phone, on top of the version it had (base; null = new note).
+ *  If the note changed here too, both are kept: the phone's goes beside it under a new name. */
+async function change({ path, base, text }) {
+  if (!isNote(path) || typeof text !== 'string') return { path, error: 'not a note' };
+  const now = await read(path);
+  if (now === text) return { path, rev: hash(text) };
+  if (now === null || hash(now) === base) { await write(path, text); return { path, rev: hash(text) }; }
+  const d = new Date(), stamp = `phone ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
+  for (let i = 1; ; i++) {
+    const copy = path.replace(/\.md$/, ` (${stamp}${i > 1 ? ` ${i}` : ''}).md`), there = await read(copy);
+    if (there === null) await write(copy, text);
+    else if (there !== text) continue;
+    return { path, rev: hash(now), copy };
+  }
+}
+
+const IDEAS = '# Ideas\n\n## Inbox\n\n## Doing now\n\n## Vibe coding\n\n## Other projects\n\n## Parked\n';
+async function idea({ text, date }) { // as `jot idea` does it
+  const line = `- ${String(text).replace(/\s+/g, ' ').trim()} (${/^\d{4}-\d\d-\d\d$/.test(date) ? date : new Date().toISOString().slice(0, 10)})`;
+  const lines = ((await read('ideas.md')) || IDEAS).split('\n');
+  if (lines.includes(line)) return; // sent twice
+  const at = lines.findIndex((l) => /^## Inbox[ \t]*$/.test(l));
+  if (at < 0) lines.push('## Inbox', line, ''); else lines.splice(at + 1, 0, line);
+  await write('ideas.md', lines.join('\n'));
+}
+
+/* themes made with :theme in Vim; see s:colors there */
+const COLORS = { background: '--bg', text: '--fg', title: '--title', 'main points': '--main', points: '--point', notes: '--note', speaker: '--speaker', verses: '--ref', quotes: '--quote', study: '--study', 'study text': '--study-fg', marks: '--accent', faded: '--dim', lines: '--faint', boxes: '--panel' };
+const THEME_LINE = new RegExp(`^\\s*(${[...Object.keys(COLORS), 'based on', 'font'].sort().reverse().join('|')})(?:\\s*[:=]\\s*|\\s+)(\\S.*?)(?:\\s{2,}.*)?\\s*$`);
+async function themes() {
+  const all = Object.fromEntries(['dark', 'black', 'light', 'sepia'].map((t) => [t, { theme: t }])), dir = join(NOTES, '.themes');
+  for (const f of await readdir(dir).catch(() => [])) {
+    if (!f.endsWith('.theme') || f.startsWith('.')) continue;
+    const t = { theme: 'dark', colors: {} };
+    for (const l of (await readFile(join(dir, f), 'utf8')).split('\n')) {
+      const m = THEME_LINE.exec(l);
+      if (!m) continue;
+      if (COLORS[m[1]]) t.colors[COLORS[m[1]]] = m[2];
+      else if (m[1] === 'font') t.font = m[2];
+      else if (['dark', 'black', 'light', 'sepia'].includes(m[2])) t.theme = m[2];
+    }
+    all[f.slice(0, -6)] = t;
+  }
+  const now = (await readFile(join(NOTES, '.theme'), 'utf8').catch(() => '')).split('\n')[0];
+  return { all, now: all[now] ? now : 'dark' };
+}
+
+/** Deletes, moves and what is done in the trash, in the order they were made on the phone */
+const did = new Map(); // key -> error, in case an answer got lost and they are sent again
+async function act({ op, path, to, files = [], id, ids = [] }) {
+  if (op === 'delete') {
+    // files: the note and its study note as the phone had them
+    const now = await Promise.all(files.map((f) => (isNote(f.path) ? read(f.path) : null)));
+    if (files.some((f, i) => now[i] !== null && now[i] !== f.text && hash(now[i]) !== f.base)) throw new Error('it also changed on the Mac, so it was not deleted');
+    for (const [i, f] of files.entries()) if (typeof f.text === 'string' && now[i] !== f.text) await write(f.path, f.text); // edits not sent before
+    await trash.put(path);
+  } else if (op === 'move') await trash.move(path, to);
+  else if (op === 'restore') await trash.restore(id);
+  else if (op === 'rmdir') await trash.removeDir(path);
+  else if (op === 'remove') for (const x of ids) await trash.remove(x);
+  backUp();
+}
+const purge = () => oneAtATime(() => trash.purge()).catch((e) => console.error(e));
+setInterval(purge, 6 * 3600e3);
+
+let last = Promise.resolve();
+const oneAtATime = (fn) => (last = last.catch(() => {}).then(fn));
+
+// Only return revisions from this note's own history, including earlier names.
+async function versions(path) {
+  if (!isNote(path) || !await inside(path)) return [];
+  const git = async (...args) => (await run('git', ['--literal-pathspecs', '-c', 'core.quotePath=false', ...args],
+    { cwd: NOTES, maxBuffer: 6e6, timeout: 10000 })).stdout;
+  if ((await git('rev-parse', '--show-prefix')).trim()) return [];
+  const log = await git('log', '--follow', '-n', '25', '--format=%x01%H %ct', '--name-only', '--', path);
+  const out = [];
+  let size = 0;
+  for (const [, commit, date, name] of log.matchAll(/^\x01([a-f0-9]+) (\d+)\n\n([^\n]+)/gm)) {
+    if (!isNote(name)) continue;
+    const text = await git('show', commit + ':' + name).catch(() => null);
+    if (text === null) continue;
+    if ((size += text.length) > 6e6) break;
+    out.push({ time: Number(date) * 1000, text });
+  }
+  return out;
+}
+
+// The private quote folder is fetched only when its contents change.
+const quoteDir = process.env.JOT_QUOTES || join(homedir(), 'jot-quotes');
+async function quoteStamp() {
+  const files = (await readdir(quoteDir, { withFileTypes: true }).catch(() => []))
+    .filter(f => f.isFile() && /\.(md|txt)$/i.test(f.name)).map(f => f.name).sort();
+  return hash(JSON.stringify(await Promise.all(files.map(async f => [f, (await stat(join(quoteDir, f))).mtimeMs]))));
+}
+
+async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
+  const results = [], doneIdeas = [], doneOps = [];
+  for (const o of ops) {
+    if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
+    doneOps.push({ key: o.key, error: did.get(o.key) });
+  }
+  for (const c of changes) results.push(await change(c).catch((e) => ({ path: c.path, error: e.message })));
+  for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
+  const all = await allNotes(), notes = [];
+  for (const r of results) if (r.rev) have[r.path] = r.copy ? null : r.rev;
+  for (const [path, n] of all) if (have[path] !== n.rev) notes.push({ path, rev: n.rev, text: n.text });
+  const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
+  return { quoteStamp: await quoteStamp().catch(() => null), results, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes() };
+}
+
+/* the app's own files */
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
+const zipped = new Map();
+async function file(name) {
+  const path = join(DIST, name), s = await stat(path), stamp = `${s.mtimeMs} ${s.size}`;
+  let f = zipped.get(name);
+  if (f?.stamp !== stamp) zipped.set(name, f = { stamp, body: extname(name) === '.png' ? await readFile(path) : await zip(await readFile(path)) });
+  return f;
+}
+/** phone.html and every file it leads to */
+async function shell() {
+  const found = new Set(['phone.html']);
+  for (const f of found) {
+    if (!/\.(html|js)$/.test(f)) continue;
+    for (const m of (await readFile(join(DIST, f), 'utf8')).matchAll(/["'`](?:\.?\/)?((?:assets\/)?[\w-]+-[\w-]{8}\.(?:js|css))["'`]/g)) {
+      const name = m[1].startsWith('assets/') ? m[1] : 'assets/' + m[1];
+      if (await stat(join(DIST, name)).catch(() => null)) found.add(name);
+    }
+  }
+  return [...found, 'phone.webmanifest', 'phone-icon.png'];
+}
+async function worker() {
+  const app = await shell(), data = ['rcv.txt', 'hymns.json', ...Array.from({ length: 66 }, (_, i) => `notes/${i}.json`)];
+  const mark = async (list) => hash((await Promise.all(list.map((f) => stat(join(DIST, f)).then((s) => `${f} ${s.size} ${f.endsWith('.html') ? s.mtimeMs : ''}`, () => '')))).join());
+  const url = (f) => '/' + (f === 'phone.html' ? '' : f);
+  return (await readFile(join(DIST, 'phone-sw.js'), 'utf8'))
+    .replace('/*APP*/', JSON.stringify({ name: 'app-' + await mark(app), files: app.map(url) }))
+    .replace('/*DATA*/', JSON.stringify({ name: 'data-' + await mark(data), files: data.map(url) }));
+}
+
+const server = createServer(async (req, res) => {
+  const answer = (code, body, type = 'text/plain; charset=utf-8', more = {}) => {
+    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...more });
+    res.end(body);
+  };
+  try {
+    if (!await allowed(req)) return answer(403, 'This jot only answers its owner\'s own devices.');
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (['/api/sync', '/api/history', '/api/quotes', '/api/pdf'].includes(path)) {
+      // the extra header keeps other web pages from posting here
+      if (req.method !== 'POST' || req.headers['x-jot'] !== '1') return answer(405, 'no');
+      const parts = [];
+      let size = 0;
+      for await (const c of req) { if ((size += c.length) > 3e7) return answer(413, 'too much at once'); parts.push(c); }
+      const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+      if (path === '/api/pdf') {
+        if (typeof body.text !== 'string' || body.text.length > 5e6) return answer(400, 'Invalid note');
+        const data = await oneAtATime(() => pdf([{ lines: body.text.split('\n'), title: String(body.title || '') }], 'note', { notes: true }, true));
+        return answer(200, data, 'application/pdf', { 'Cache-Control': 'no-store' });
+      }
+      if (path === '/api/history') return answer(200, await zip(JSON.stringify(await versions(body.path))), 'application/json', { 'Content-Encoding': 'gzip' });
+      if (path === '/api/quotes') {
+        const rows = (await library(quoteDir)).map(({ paras, cite }) => ({ paras, cite }));
+        return answer(200, await zip(JSON.stringify(rows)), 'application/json', { 'Content-Encoding': 'gzip' });
+      }
+      return answer(200, await zip(JSON.stringify(await oneAtATime(() => sync(body)))), 'application/json', { 'Content-Encoding': 'gzip' });
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return answer(405, 'no');
+    if (path === '/sw.js') return answer(200, await worker(), TYPES['.js']);
+    const name = path === '/' ? 'phone.html' : path.slice(1);
+    if (!/^(phone\.html|phone\.webmanifest|phone-icon\.png|rcv\.txt|hymns\.json|notes\/\d+\.json|assets\/[\w-]+\.(js|css))$/.test(name)) return answer(404, 'not found');
+    const f = await file(name);
+    answer(200, f.body, TYPES[extname(name)], {
+      ...(extname(name) === '.png' ? {} : { 'Content-Encoding': 'gzip' }),
+      ...(name === 'phone.html' ? { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" } : {}),
+    });
+  } catch (e) {
+    if (e.code === 'ENOENT') return answer(404, 'not found');
+    console.error(e);
+    if (!res.headersSent) answer(500, e.message);
+  }
+});
+await mkdir(NOTES, { recursive: true });
+purge();
+server.listen(PORT, '127.0.0.1', () => console.log(`jot phone → http://127.0.0.1:${PORT}`));

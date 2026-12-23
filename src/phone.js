@@ -1,0 +1,1263 @@
+import { icon, iconButton } from './glass.js';
+// jot on the phone. Everything is read from and written to a copy kept on the phone first,
+// then synced with the notes folder through phone.mjs whenever the Mac can be reached.
+import { gestures, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { page as formatted, plain } from './formatted.js';
+import { FIND, render, escHtml } from './render.js';
+import { versesHtml } from './verses.js';
+import { parseQuery, fetchVerses, searchVerseText, noteRefs } from './bible.js';
+import { studyInto, looseHtml } from './studyview.js';
+import { overlay, points, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER } from './study.js';
+import * as ed from './edit.js';
+import { findHymns, hymnOnLine } from '../hymn-search.mjs';
+import { verseQuery, findVerse } from '../verse-search.mjs';
+
+const $ = (s) => document.querySelector(s);
+const say = (text) => { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { t.hidden = true; }, 3200); };
+
+for (const [name,symbol,label] of [
+  ['help','help','Mobile tutorial'], ['idea','idea','New idea'], ['new','compose','New note'],
+  ['jump','list','Navigate outline'], ['undo','undo','Undo'], ['redo','redo','Redo'],
+  ['previewToggle','eye','Preview'], ['done','check','Done'], ['edit','compose','Edit'],
+]) iconButton(name,symbol,label);
+$('.back').innerHTML = icon('back');
+$('.back').setAttribute('aria-label','Back to notes');
+$('.search').insertAdjacentHTML('afterbegin', icon('find'));
+
+/* ── what is kept on the phone ── */
+const DB = new Promise((res, rej) => {
+  const r = indexedDB.open('jot-phone', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('notes', { keyPath: 'path' }); r.result.createObjectStore('ideas', { keyPath: 'id' }); r.result.createObjectStore('kv'); };
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function tx(store, mode, fn) {
+  const t = (await DB).transaction(store, mode), req = fn(t.objectStore(store));
+  return new Promise((res, rej) => { t.oncomplete = () => res(req?.result); t.onerror = t.onabort = () => rej(t.error); });
+}
+const save = (store, v, k) => tx(store, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k))).catch((e) => say('Not saved on the phone: ' + e.message));
+const drop = (store, k) => tx(store, 'readwrite', (s) => s.delete(k));
+
+const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, dirty, time}
+let dirs = []; // the Mac's folders, empty ones too
+let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
+let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
+
+const textOf = (path) => notes.get(path)?.text ?? '';
+const linesOf = (path) => textOf(path).split('\n');
+function setText(path, text) {
+  const n = notes.get(path) || { path, base: null, text: '' };
+  if (n.text === text) return;
+  if (n.text && (!n.dirty || !versions[path]?.length || Date.now() - versions[path][0].time > 60000)) snapshot(path);
+  Object.assign(n, { text, dirty: true, time: Date.now() });
+  notes.set(path, n);
+  save('notes', { ...n });
+  syncSoon();
+}
+
+/* ── syncing ── */
+let flying = new Set(); // keys of the ops being sent
+let busy = false, again = false, soon, reached = 0, failed = false;
+function status() {
+  const waiting = [...notes.values()].filter((n) => n.dirty).length + ideas.length + ops.length, el = $('#sync');
+  el.classList.toggle('off', failed);
+  el.classList.toggle('working', busy || waiting > 0);
+  $('#writeStatus').textContent = failed ? 'Offline' : busy ? 'Syncing…' : waiting ? 'Waiting' : reached ? 'Synced' : '';
+  $('#where').classList.toggle('offline', failed);
+  el.textContent = failed ? `Offline${waiting ? ` · ${waiting} waiting` : ''}` : busy || waiting ? 'Syncing…' : reached ? 'Synced' : '';
+}
+function syncSoon(ms = 1200) { clearTimeout(soon); soon = setTimeout(sync, ms); status(); }
+
+async function sync() {
+  if (busy) { again = true; return; }
+  busy = true; again = false; status();
+  try {
+    const have = {}, changes = [], sent = new Map(), sentIdeas = [...ideas], sentOps = [...ops];
+    flying = new Set(sentOps.map((o) => o.key));
+    for (const n of notes.values()) {
+      if (n.base) have[n.path] = n.base;
+      if (n.dirty) { changes.push({ path: n.path, base: n.base, text: n.text }); sent.set(n.path, n.text); }
+    }
+    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
+    apply(await r.json(), sent);
+    failed = false; reached = Date.now();
+  } catch (e) {
+    if (/signed in/.test(e.message)) say(e.message);
+    failed = true;
+  }
+  busy = false; flying = new Set(); status();
+  if (again) syncSoon(300);
+}
+
+function apply(r, sent) {
+  if (r.quoteStamp && r.quoteStamp !== library.stamp) updateQuotes(r.quoteStamp);
+  let redraw = false;
+  for (const { key, error } of r.ops || []) {
+    const o = ops.find((x) => x.key === key);
+    ops = ops.filter((x) => x !== o);
+    if (!o || !error) continue;
+    say(error[0].toUpperCase() + error.slice(1));
+    // back in the list; what was typed goes the usual way, beside the Mac's version
+    for (const f of o.files || []) if (!notes.has(f.path)) { const n = { path: f.path, text: f.text ?? '', base: f.base, dirty: f.text !== undefined, time: Date.now() }; if (n.dirty) { notes.set(f.path, n); save('notes', { ...n }); } }
+    redraw = true;
+  }
+  if (r.ops?.length) save('kv', ops, 'ops');
+  if (JSON.stringify(bin) !== JSON.stringify(r.trash || [])) { bin = r.trash || []; save('kv', bin, 'bin'); redraw = true; }
+  if (!ops.length && JSON.stringify(dirs) !== JSON.stringify(r.dirs || [])) { dirs = r.dirs || []; save('kv', dirs, 'dirs'); redraw = true; }
+  // moved or deleted here since this was sent: the lists below are from before that
+  const stale = ops.length > 0;
+  for (const { path: was, rev, copy, error } of r.results) {
+    let path = was;
+    for (const o of ops) {
+      if (o.op === 'move') path = o.names[path] || path;
+      const f = o.files?.find((x) => x.path === path);
+      if (f && !error && !copy) { f.base = rev; save('kv', ops, 'ops'); }
+    }
+    const n = notes.get(path);
+    if (!n) continue;
+    if (error) { say(`${path}: ${error}`); continue; }
+    const typed = n.text !== sent.get(was); // since it was sent
+    if (copy) {
+      // the Mac's version comes back below; what was typed on the phone is in the copy
+      say('That note also changed on the Mac. Both versions are kept.');
+      const c = { path: copy, text: n.text, base: null, dirty: typed, time: Date.now() };
+      notes.set(copy, c); save('notes', { ...c });
+      Object.assign(n, { dirty: false, base: null });
+      if (open === path) { open = copy; if (writing === path) writing = copy; }
+      redraw = true;
+    } else { n.base = rev; n.dirty = typed; save('notes', { ...n }); }
+  }
+  if (stale) again = true;
+  for (const { path, rev, text } of stale ? [] : r.notes) {
+    const n = notes.get(path);
+    if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; save('notes', { ...n }); } continue; } // settled at the next sync
+    const now = { path, text, base: rev, dirty: false };
+    notes.set(path, now); save('notes', { ...now });
+    redraw = true;
+  }
+  for (const path of stale ? [] : r.gone) if (notes.has(path) && !notes.get(path).dirty) { notes.delete(path); drop('notes', path); redraw = true; }
+  for (const [path, time] of stale ? [] : Object.entries(r.times)) { const n = notes.get(path); if (n && !n.dirty && n.time !== time) { n.time = time; save('notes', { ...n }); redraw = true; } }
+  ideas = ideas.filter((i) => !r.ideas.includes(i.id));
+  r.ideas.forEach((id) => drop('ideas', id));
+  speakers = r.speakers; save('kv', speakers, 'speakers');
+  if (JSON.stringify(themes) !== JSON.stringify(r.themes)) { themes = r.themes; save('kv', themes, 'themes'); dress(); }
+  if (!redraw) return;
+  if (!$('#home').hidden) drawList();
+  else if (writing) {
+    // take over what came from the Mac unless something was typed meanwhile
+    const box = $('#text'), n = notes.get(writing);
+    if (n && !n.dirty && n.text !== box.value) { const at = box.selectionStart; box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
+  } else if (notes.has(open)) drawNote(); else show('home');
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+addEventListener('online', () => sync());
+addEventListener('offline', () => { failed = true; status(); });
+addEventListener('pagehide', () => { if (open) prefs(); });
+setInterval(() => { if (!document.hidden) sync(); }, 15000);
+$('#sync').onclick = () => sync();
+
+/* ── theme and text size ── */
+const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
+deviceTheme.addEventListener('change', () => { if (look.theme === '@device') dress(); });
+function dress() {
+  const root = document.documentElement;
+  const t = look.theme === '@device' ? { theme: deviceTheme.matches ? 'dark' : 'light' } :
+    themes.all[look.theme] || themes.all[themes.now] || { theme: 'dark' };
+  root.removeAttribute('style');
+  root.dataset.theme = t.theme;
+  for (const [k, v] of Object.entries(t.colors || {})) if (CSS.supports('color', v)) root.style.setProperty(k, v);
+  if (t.font) root.style.setProperty('--font', `${JSON.stringify(t.font)}, 'Iowan Old Style', Palatino, serif`);
+  document.body.style.setProperty('--margin', look.margin + 'px');
+  document.body.style.setProperty('--lh', look.spacing);
+  document.body.style.setProperty('--size', look.size + 'px');
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+}
+$('#readingStyle').onclick = $('#look').onclick = () => {
+  const names = ['', '@device', ...Object.keys(themes.all)];
+  sheet('Reading settings', `<div class="fields">
+    ${[['size','Text size',14,30,1],['margin','Margins',4,48,2],['spacing','Line spacing',1.1,2.2,.05]].map(([key,label,min,max,step]) => `<label>${label} <output>${look[key]}</output><input type="range" data-style="${key}" min="${min}" max="${max}" step="${step}" value="${look[key]}"></label>`).join('')}
+    <label><input type="checkbox" data-vibrate ${look.haptics ? 'checked' : ''}> Haptics where supported</label>${names.map((t) => `<div class="pick${t === look.theme ? ' on' : ''}" data-t="${escHtml(t)}">${t === '@device' ? 'Use device appearance' : t ? escHtml(t) : `Same as the Mac <small>${escHtml(themes.now)}</small>`}</div>`).join('')}</div>
+    <div class="buttons"><button type="button" class="main" data-close>Done</button></div>`);
+  form.oninput = e => {
+    const key = e.target.dataset.style;
+    if (key) {
+      look[key] = +e.target.value;
+      e.target.previousElementSibling.value = look[key];
+    } else if (e.target.hasAttribute('data-vibrate')) { look.haptics = e.target.checked; buzz(); }
+    dress(); prefs();
+  };
+  form.onclick = e => {
+    const t = e.target.closest('[data-t]');
+    if (!t) return;
+    look.theme = t.dataset.t;
+    form.querySelectorAll('.pick').forEach(p => p.classList.toggle('on', p === t));
+    dress(); prefs();
+  };
+};
+
+/* Phone preferences stay local. */
+let collection = '', library = {}, versions = {}, expanded = false, selectedLine = 1;
+const single = new Set();
+const prefs = () => save('kv', look, 'look');
+const buzz = () => { if (look.haptics) navigator.vibrate?.(12); };
+function resetReader() {
+  document.body.classList.remove('outline-only', 'focus');
+  $('#leaveFocus').hidden = true;
+  expanded = false; selectedLine = 1;
+  folded.clear(); single.clear();
+}
+/* ── screens ── */
+let open = null, writing = null, showStudy = true;
+const folded = new Set();
+function show(name) {
+  for (const s of ['home', 'read', 'write']) $('#' + s).hidden = s !== name;
+  if (name === 'home') { resetReader(); open = writing = null; drawList(); }
+  if (name === 'read') { writing = null; drawNote(); }
+}
+function go(path) {
+  resetReader(); open = path;
+  look.recent[path] = Date.now(); prefs();
+  history.pushState({ open: path }, '');
+  show('read'); $('#page').scrollTop = look.positions[path] || 0;
+}
+addEventListener('popstate', () => { closeSheet(); if (writing) finish(); show('home'); });
+document.querySelector('.back').onclick = () => { if (history.state?.open) history.back(); else show('home'); };
+
+/* ── the list ── */
+function drawList() {
+  const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  drawFolders();
+  if (folder === null) return drawBin();
+  if (collection === 'Questions') return questions(q);
+  const rows = [];
+  const time = n => collection === 'Recent' ? look.recent[n.path] : n.time;
+  for (const n of [...notes.values()].sort((a,b) => (time(b) || 0) - (time(a) || 0))) {
+    if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
+    if (folder && !n.path.startsWith(folder + '/')) continue;
+    let hit = '';
+    if (verse) { const at = findVerse(n.text, verse); if (!at.length) continue; hit = n.text.split('\n')[at[0] - 1].trim(); }
+    else if (words.length) {
+      const all = (n.path + '\n' + n.text).toLowerCase();
+      if (!words.every((w) => all.includes(w))) continue;
+      hit = n.text.split('\n').find((l) => l.toLowerCase().includes(words[0]))?.trim() || '';
+    }
+    const { title, who } = ed.titleOf(n.path, n.text);
+    const subtitle = hit || n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== title && !/^speakers?:/i.test(l));
+    const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
+    const details = [date, dirOf(n.path), who].filter(Boolean).join('   ·   ');
+    const pinned = look.pins.includes(n.path);
+    rows.push(`<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
+      <div class="doc-symbol${pinned ? ' pinned' : ''}">${icon(pinned ? 'pin' : isStudy(n.path) ? 'book' : 'note')}</div>
+      <div class="excerpt"><b>${escHtml(title)}</b>${subtitle ? `<i>${escHtml(subtitle.slice(0,240))}</i>` : ''}<span>${escHtml(details)}</span>${n.dirty ? ' <em>waiting</em>' : ''}</div>
+      ${icon('chevron')}</div>`);
+
+  }
+  if (collection && !rows.length && !q) {
+    $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Hold a note and choose Pin note to keep it here.' : 'Open a note to see it here.') + '</div>';
+    return;
+  }
+  const bare = folder && !q && !rows.length && !folders().some((d) => d.startsWith(folder + '/'));
+  $('#list').innerHTML = rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. + Note starts one in this folder.' + (bare ? '<br><br><button type="button" id="rmdir">Remove this folder</button>' : '') : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`;
+  if (bare) $('#rmdir').onclick = () => { if (dirs.includes(folder)) queue({ op: 'rmdir', path: folder }); dirs = dirs.filter((d) => d !== folder); if (made === folder) made = ''; folder = ''; drawList(); };
+}
+$('#find').oninput = drawList;
+$('#list').onclick = (e) => { const r = e.target.closest('.row'); if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
+  go(r.dataset.path);
+  if (r.dataset.question) ask({ block: +r.dataset.question });
+} };
+
+const two = (n) => String(n).padStart(2, '0');
+const day = (d = new Date()) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+const clock = (d = new Date()) => `${d.getHours() % 12 || 12}:${two(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+const now = (d = new Date()) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${clock(d)}`;
+
+$('#new').onclick = () => {
+  const d = new Date();
+  if (folder === null) folder = '';
+  open = `${folder ? folder + '/' : ''}${day(d)}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.md`;
+  history.pushState({ open }, '');
+  resetReader(); write();
+};
+$('#idea').onclick = () => {
+  sheet('New idea', `<textarea name="t" placeholder="Goes to the inbox in ideas.md"></textarea><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Add</button></div>`, (f) => {
+    const text = f.t.value.replace(/\s+/g, ' ').trim();
+    if (!text) return false;
+    const i = { id: day() + '-' + Math.random().toString(36).slice(2), text, date: day() };
+    ideas.push(i); save('ideas', i); syncSoon(100);
+    say('Added to your ideas');
+  });
+  form.t.focus();
+};
+
+/* ── folders, moving, deleting and the trash ── */
+let folder = ''; // the one shown; '' = all notes, null = the trash
+let made = ''; // a new folder, which exists once there is a note in it
+const dirOf = (p) => p.split('/').slice(0, -1).join('/');
+const folders = () => {
+  const out = new Set([...dirs, ...(made ? [made] : [])]);
+  for (const p of notes.keys()) for (let d = dirOf(p); d; d = dirOf(d)) out.add(d);
+  return [...out].sort((a, b) => a.localeCompare(b));
+};
+const folderName = (s) => s.split('/').map((x) => x.replace(/[\\:\x00-\x1f]/g, '').trim().replace(/^\.+/, '')).filter(Boolean).join('/');
+/** The trash as it will be once the Mac has done what waits here */
+function trashed() {
+  const out = new Set(ops.flatMap((o) => (o.op === 'restore' ? [o.id] : o.op === 'remove' ? o.ids : [])));
+  return [...ops.filter((o) => o.op === 'delete').reverse().map((o) => ({ id: o.key, path: o.path, text: o.show, study: o.files.length > 1, left: 30, op: o })), ...bin.filter((t) => !out.has(t.id))];
+}
+$('#views').onclick = e => {
+  const tab = e.target.closest('[data-view]');
+  if (!tab) return;
+  buzz();
+  collection = tab.dataset.view; folder = ''; drawList(); $('#list').scrollTop = 0;
+};
+function drawFolders() {
+  const views = ['', 'Pinned', 'Recent', 'Questions'];
+  $('#views').style.setProperty('--slot', views.indexOf(collection));
+  $('#views').innerHTML = views.map((v,i) => {
+    const active = v === collection && folder !== null;
+    return `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}" data-view="${v}">${icon(['note','pin','clock','help'][i])}${v || 'Notes'}</button>`;
+  }).join('');
+  const all = folders(), n = trashed().length;
+  if (folder && !all.includes(folder)) folder = '';
+  $('#folders').innerHTML = [['', 'All'], ...all.map((d) => [d, d])].map(([d, t]) => `<button type="button" data-dir="${escHtml(d)}" class="${d === folder ? 'on' : ''}">${icon('folder')}${escHtml(t)}</button>`).join('')
+    + `<button type="button" data-new>${icon('addFolder')}Folder</button><button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`;
+}
+$('#folders').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if ('new' in b.dataset) {
+    return newFolder((d) => { made = folder = d; drawList(); });
+  }
+  collection = '';
+  folder = 'trash' in b.dataset ? null : b.dataset.dir;
+  drawList(); $('#list').scrollTop = 0;
+};
+function newFolder(done) {
+  sheet('New folder', '<input name="d" placeholder="campus, or campus/fall" autocomplete="off" autocapitalize="off"><p>It is made when you put a note in it.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">OK</button></div>', (f) => {
+    const d = folderName(f.d.value);
+    if (!d) return false;
+    closeSheet(); done(d);
+  });
+  form.d.focus();
+}
+function queue(op) {
+  ops.push({ key: Date.now() + '-' + Math.random().toString(36).slice(2), ...op });
+  save('kv', ops, 'ops'); syncSoon(100);
+}
+const withStudy = (path) => [path, ...(isStudy(path) ? [] : [studyOf(path)])].filter((p) => notes.has(p));
+
+$('#more').onclick = () => noteMenu(open);
+function moveSheet(path) {
+  const at = dirOf(path);
+  sheet('Move to', `<div class="fields">${['', ...folders()].map((d) => `<div class="pick${d === at ? ' on' : ''}" data-d="${escHtml(d)}">${d ? escHtml(d) : 'No folder'}</div>`).join('')}</div><div class="buttons"><button type="button" data-close>Cancel</button><button type="button" data-new>+ Folder</button></div>`);
+  form.onclick = (e) => {
+    const d = e.target.closest('[data-d]');
+    if (d) { closeSheet(); moveTo(path, d.dataset.d); }
+    if (e.target.closest('[data-new]')) newFolder((x) => moveTo(path, x));
+  };
+}
+function moveTo(path, dir, name = path.split('/').pop()) {
+  const target = (dir ? dir + '/' : '') + name;
+  const files = withStudy(path), to = p => p === path ? target : studyOf(target);
+  if (target === path) return;
+  if (target.length > 390 || isStudy(target)) return say('Choose a shorter name without .study');
+  if (notes.has(studyOf(target))) return say('That name already has a study note');
+  if (files.some((p) => notes.has(to(p)))) return say('There is already a note with that name there');
+  const names = {};
+  for (const p of files) {
+    const n = { ...notes.get(p), path: to(p) };
+    names[p] = n.path;
+    for (const map of [look.positions, look.recent, versions]) if (Object.hasOwn(map, p)) { map[n.path] = map[p]; delete map[p]; }
+    look.pins = look.pins.map(x => x === p ? n.path : x);
+    notes.delete(p); drop('notes', p);
+    notes.set(n.path, n); save('notes', { ...n });
+  }
+  queue({ op: 'move', path, to: to(path), names });
+  prefs(); save('kv', versions, 'versions');
+  if (open === path) { open = target; history.replaceState({ open }, ''); drawNote(); }
+  else drawList();
+  say(dirOf(path) === dir ? 'Renamed' : dir ? `Moved to ${dir}` : 'Moved out of its folder');
+}
+function remove(path) {
+  const files = withStudy(path).map((p) => { const n = notes.get(p); return { path: p, base: n.base, ...(n.dirty ? { text: n.text } : {}), kept: n.text, time: n.time }; });
+  const start = textOf(path).slice(0, 3000);
+  for (const { path: key } of files) {
+    delete look.recent[key]; delete look.positions[key]; delete versions[key];
+    look.pins = look.pins.filter(p => p !== key);
+  }
+  prefs(); save('kv', versions, 'versions');
+  for (const f of files) { notes.delete(f.path); drop('notes', f.path); }
+  queue({ op: 'delete', path, files, show: start });
+  say('In the trash for 30 days');
+  if (history.state?.open) history.back(); else show('home');
+}
+
+function drawBin() {
+  const all = trashed();
+  $('#list').innerHTML = all.map((t) => `<div class="row" data-bin="${escHtml(t.id)}"><b>${escHtml(ed.titleOf(t.path, t.text).title)}</b><span>${escHtml(dirOf(t.path) ? dirOf(t.path) + '/ ' : '')}${t.left} day${t.left === 1 ? '' : 's'} left${t.study ? ' · with its study note' : ''}</span></div>`).join('')
+    + (all.length ? '<div class="none">Notes here are deleted for good when their days run out.<br><br><button type="button" id="empty">Empty the trash</button></div>' : '<div class="none">The trash is empty. Deleted notes stay here for 30 days.</div>');
+  if (all.length) $('#empty').onclick = () => sure(`Delete ${all.length === 1 ? 'this note' : `all ${all.length} notes`} for good?`, all);
+}
+/** Deletes that the Mac has not done yet cannot be removed for good until it has */
+function sure(title, items) {
+  if (items.some((t) => t.op)) { syncSoon(100); return say('Wait for the next sync with your Mac, then try again'); }
+  sheet(title, '<p>This cannot be undone.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Delete for good</button></div>', () => { queue({ op: 'remove', ids: items.map((t) => t.id) }); drawList(); });
+}
+function binSheet(id) {
+  const t = trashed().find((x) => x.id === id);
+  if (!t) return;
+  sheet(ed.titleOf(t.path, t.text).title, '<div class="fields words"></div><div class="buttons"><button type="button" data-do="gone" class="danger">Delete for good</button><button type="button" data-do="back" class="main">Restore</button></div>');
+  form.querySelector('.words').textContent = t.text;
+  form.onclick = (e) => {
+    const what = e.target.closest('[data-do]')?.dataset.do;
+    if (!what) return;
+    closeSheet();
+    if (what === 'gone') return sure('Delete this note for good?', [t]);
+    if (t.op) {
+      if (!ops.includes(t.op) || flying.has(t.op.key)) return say('It is just being deleted; try again in a moment');
+      ops = ops.filter((o) => o !== t.op); save('kv', ops, 'ops');
+      for (const f of t.op.files) { const n = { path: f.path, text: f.kept, base: f.base, dirty: f.text !== undefined, time: f.time }; notes.set(f.path, n); save('notes', { ...n }); }
+      syncSoon(100);
+    } else queue({ op: 'restore', id: t.id });
+    say(failed && !t.op ? 'It comes back at the next sync' : 'Restored');
+    drawList();
+  };
+}
+
+/* ── reading ── */
+function drawNote() {
+  const text = textOf(open), doc = $('#doc'), lines = text.split('\n');
+  while (lines.length > 1 && !lines.at(-1).trim()) lines.pop();
+  $('#where').textContent = ed.titleOf(open, text).title;
+  const frag = document.createDocumentFragment();
+  for (const b of render(lines)) {
+    const el = document.createElement('div');
+    el.className = 'ln ' + b.cls;
+    el.style.setProperty('--in', b.indent);
+    el.innerHTML = b.html;
+    frag.append(el);
+  }
+  doc.replaceChildren(frag);
+  const study = isStudy(open), o = study ? overlay([], []) : overlay(lines, linesOf(studyOf(open)));
+  const any = o.items.length + o.open.length + o.lost.length > 0;
+  studyInto(doc, showStudy ? o : {});
+  $('#study').hidden = !showStudy || !(o.open.length + o.lost.length);
+  $('#study').innerHTML = `<div class="lists">${looseHtml(o)}</div>`;
+  for (const b of ['#ask', '#remark']) $(b).hidden = study;
+  $('#hide').hidden = !study && !any;
+  $('#hide').textContent = study ? 'Go to the message' : showStudy ? 'Hide study' : 'Show study';
+  fold(lines);
+  for (const r of doc.querySelectorAll('.cm-ref')) r.classList.toggle('marked', look.marks.includes(r.dataset.ref));
+  for (const [i, el] of [...doc.children].entries()) if (expanded || single.has(i + 1)) expandRefs(el);
+}
+function fold(lines) {
+  const pts = points(lines), ends = new Map(), stack = [];
+  // Close each branch at the next sibling or heading, in a single pass.
+  let next = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    const p = pts[next]?.line === i + 1 ? pts[next++] : null;
+    if (!p && i < lines.length && !/^#{1,6}\s/.test(lines[i]) && !SPEAKER.test(lines[i])) continue;
+    let end = i;
+    while (end && !lines[end - 1].trim()) end--;
+    while (stack.length && (!p || stack.at(-1).depth >= p.depth)) ends.set(stack.pop().line, end);
+    if (p && folded.has(p.line)) stack.push(p);
+  }
+  let hideThrough = 0;
+  [...doc.children].forEach((el, i) => {
+    el.hidden = i < hideThrough;
+    const end = ends.get(i + 1) || 0;
+    if (end > i + 1) el.dataset.fold = '⋯ ' + (end - i - 1);
+    else delete el.dataset.fold;
+    hideThrough = Math.max(hideThrough, end);
+  });
+}
+$('#page').onclick = (e) => {
+  const ref = e.target.closest('.cm-ref'), st = e.target.closest('[data-block]'), mk = e.target.closest('.pt > .mk'), ln = e.target.closest('.ln');
+  if (e.target.closest('a')) return;
+  if (ln) selectedLine = [...$('#doc').children].indexOf(ln) + 1;
+  if (ref) return void verses(ref.dataset.ref || ref.textContent, selectedLine);
+  if (st) return ask({ block: +st.dataset.block });
+  if (!ln) return;
+  const n = [...$('#doc').children].indexOf(ln) + 1;
+  if (document.body.classList.contains('outline-only')) return;
+  if (mk || ln.dataset.fold) { if (!folded.delete(n)) folded.add(n); return fold(linesOf(open)); }
+  const hymn = /^\s*hymns?:\s*(.+)$/i.exec(linesOf(open)[n - 1]);
+  if (hymn) words(hymn[1]);
+};
+$('#hide').onclick = () => { if (isStudy(open)) go(messageOf(open)); else { showStudy = !showStudy; drawNote(); } };
+$('#edit').onclick = () => write();
+
+async function verses(text, line) {
+  const ref = parseQuery(text);
+  if (!ref) return;
+  sheet('', '<div class="fields v-body"><div class="v-load">loading…</div></div><div class="buttons"><button type="button" data-refmenu>Actions</button><button type="button" class="main" data-close>Close</button></div>');
+  form.querySelector('[data-refmenu]').onclick = () => verseMenu(text, line);
+  const box = form.querySelector('.v-body');
+  try {
+    const result = await fetchVerses(ref, { translation: 'kjv' });
+    box.innerHTML = versesHtml(ref, result);
+    box.querySelectorAll(':scope > p').forEach((p,i) => {
+      const v = result.verses[i];
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'plain verseMark';
+      const refresh = () => {
+        const active = look.marks.includes(v.ref);
+        b.textContent = active ? 'Unhighlight' : 'Highlight'; p.classList.toggle('marked', active);
+      };
+      b.onclick = () => { markVerse(v.ref); refresh(); };
+      p.append(b); refresh();
+    });
+  } catch (e) { box.innerHTML = `<div class="v-err">${escHtml(e.message)}</div>`; }
+}
+let hymnList;
+const allHymns = () => (hymnList ||= fetch('/hymns.json').then((r) => r.json()).catch(() => { hymnList = null; throw new Error('The hymns are not on this phone yet; open jot once near your Mac'); }));
+async function words(text) {
+  try {
+    const h = hymnOnLine(await allHymns(), text.trim());
+    if (h?.[2]) sheet(`${h[0] || ''} ${h[1]}`.trim(), `<div class="fields words">${escHtml(h[2])}</div><div class="buttons"><button type="button" class="main" data-close>Close</button></div>`);
+    else say('No words for that hymn');
+  } catch (e) { say(e.message); }
+}
+
+/* ── study questions and notes ── */
+function ask({ block, kind = 'q' }) {
+  const note = open, file = studyOf(open), lines = linesOf(open), pts = points(lines);
+  const old = block ? blocks(linesOf(file)).find((b) => b.line === block) : null;
+  if (block && !old) return;
+  kind = old?.kind || kind;
+  const on = new Set(old ? old.links.map((l) => resolve(l, pts)).filter(Boolean) : []), lost = old ? old.links.filter((l) => !resolve(l, pts)) : [];
+  sheet(old ? (kind === 'q' ? old.label : 'Study note') : kind === 'q' ? 'New question' : 'New study note',
+    `<div class="fields">${kind === 'q' ? '<textarea name="t" placeholder="Question"></textarea>' : ''}<textarea name="b" placeholder="${kind === 'q' ? 'Answer (can wait)' : 'Study note'}"></textarea>
+     <label>${kind === 'q' ? 'Answered at' : 'On'}${lost.length ? ` (was at ${escHtml(lost.join(' · '))})` : ''}</label>
+     <div>${pts.map((p, i) => `<div class="pick${on.has(p) ? ' on' : ''}" data-p="${i}" style="padding-left:${(p.depth - 1) * 16 + 4}px"><span>${escHtml(p.marker)} ${escHtml(p.text)}</span></div>`).join('') || '<div class="none">This note has no outline points.</div>'}</div></div>
+     <div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Save</button></div>`, (f) => {
+      const links = pts.filter((p) => on.has(p)).map(linkText);
+      const text = f.t?.value.trim() || '', body = f.b.value;
+      if (kind === 'q' ? !text : !body.trim()) { say(kind === 'q' ? 'Write the question first' : 'Write the note first'); return false; }
+      if (kind === 's' && !links.length) { say('Tick the point it is on'); return false; }
+      try {
+        // while the sheet was open a sync may have moved things
+        const cur = notes.has(file) ? linesOf(file) : [];
+        let at = block;
+        if (old) at = blocks(cur).find((b) => b.kind === old.kind && b.label === old.label && b.text === old.text && b.body.join('\n') === old.body.join('\n') && b.links.join() === old.links.join())?.line;
+        if (old && !at) throw new Error('That question just changed on the Mac; try again');
+        setText(file, saveBlock(cur, { at, kind, text, links: links.length ? links : lost, body }, ed.titleOf(note, textOf(note)).title, now()).join('\n'));
+        drawNote();
+      } catch (e) { say(e.message); return false; }
+    });
+  if (form.t) form.t.value = old?.text || '';
+  form.b.value = old?.body.join('\n') || '';
+  form.onclick = (e) => { const p = e.target.closest('[data-p]'); if (!p) return; const x = pts[p.dataset.p]; if (!on.delete(x)) on.add(x); p.classList.toggle('on', on.has(x)); };
+  if (!old) (form.t || form.b).focus();
+}
+$('#ask').onclick = () => ask({ kind: 'q' });
+$('#remark').onclick = () => ask({ kind: 's' });
+
+/* ── writing ── */
+const box = $('#text'), past = [], future = []; // undo steps
+let lastPast = 0;
+const state = () => ({ text: box.value, at: box.selectionStart });
+function remember(s, force) {
+  future.length = 0;
+  if (past.at(-1)?.text === s.text) return;
+  if (force || Date.now() - lastPast > 1500) { past.push(s); if (past.length > 200) past.shift(); }
+  lastPast = Date.now();
+}
+function put(s) {
+  if (!s) return false;
+  remember(state(), true);
+  box.value = s.text;
+  box.setSelectionRange(s.at, s.at);
+  before = s;
+  keep();
+  refreshEditor();
+  return true;
+}
+let before = { text: '', at: 0 };
+const keep = () => { if (writing && (box.value.trim() || notes.has(writing))) setText(writing, box.value); };
+function write(at) {
+  writing = open;
+  snapshot(open);
+  look.recent[open] = Date.now(); prefs();
+  document.body.classList.remove('focus'); $('#leaveFocus').hidden = true;
+  for (const s of ['home', 'read', 'write']) $('#' + s).hidden = s !== 'write';
+  box.value = textOf(open); past.length = future.length = 0; lastPast = 0;
+  before = state();
+  box.focus();
+  const pos = at ?? box.value.length;
+  box.setSelectionRange(pos, pos); before = state();
+  $('#mini').hidden = !look.preview; refreshEditor();
+  fit();
+}
+function finish() { keep(); box.blur(); writing = null; }
+$('#done').onclick = () => {
+  const n = box.value.slice(0, box.selectionStart).split('\n').length;
+  finish();
+  if (!notes.has(open)) return history.back();
+  show('read'); jumpTo(Math.min(n,doc.children.length));
+  const row = doc.children[n-1], line = linesOf(open)[n-1];
+  if (row && line && row.offsetHeight > page.clientHeight) {
+    const fraction = 1 - (lineEnd(box.value,n) - box.selectionStart) / line.length;
+    page.scrollTop += Math.max(0, row.offsetHeight * fraction - page.clientHeight * .55);
+  }
+};
+function undo(from, to) {
+  const s = from.pop();
+  if (!s) return say('No more changes');
+  to.push(state()); box.value = s.text; box.setSelectionRange(s.at, s.at); before = s; lastPast = 0; keep(); box.focus(); refreshEditor();
+}
+$('#undo').onclick = () => undo(past, future);
+$('#redo').onclick = () => undo(future, past);
+$('#previewToggle').onclick = () => {
+  look.preview = !look.preview; prefs(); $('#mini').hidden = !look.preview;
+  box.focus(); refreshEditor();
+};
+let frame;
+function refreshEditor() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(() => {
+    if (!writing || !$('#sheet').hidden) return;
+    $('#previewToggle').setAttribute('aria-pressed', !!look.preview);
+    if (look.preview) previewAt($('#mini'), box.value, box.selectionStart);
+    followCaret(box);
+  });
+}
+box.addEventListener('beforeinput', (e) => {
+  if ((e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') && box.selectionStart === box.selectionEnd && !isStudy(writing)) {
+    e.preventDefault();
+    before = state();
+    put(ed.enter(before));
+  }
+});
+box.addEventListener('input', () => { remember(before); before = state(); keep(); refreshEditor(); });
+document.addEventListener('selectionchange', () => { if (writing && document.activeElement === box && box.value === before.text) { before = state(); refreshEditor(); } });
+
+function nextQuestion() {
+  const questions = blocks(box.value.split('\n')).filter(b => b.kind === 'q');
+  const num = Math.max(0, ...questions.map(b => parseInt(b.label.slice(1),10) || 0)) + 1;
+  const text = box.value.trimEnd() + '\n\nQ' + num + ': ';
+  put({ text, at:text.length });
+}
+const keys = [
+  ['Highlight', () => put(ed.highlight(state(), box.selectionEnd)) || say('Select words on one line first')],
+  ['Margin', () => put(ed.margin(state())) || say('Use on an ordinary paragraph')],
+  ['Quote', () => insertQuote()],
+  ['Next', () => isStudy(writing) ? nextQuestion() : put(ed.next(state())) || say('No outline point above')],
+  ['⇤', () => put(ed.shift(state(), false) || ed.shiftPoint(state(), false)) || say('Works on an empty point')],
+  ['⇥', () => put(ed.shift(state(), true) || ed.shiftPoint(state(), true)) || say('Works on an empty point')],
+  ['Note ¹', () => put(ed.note(state())) || say('Put the cursor after a word')],
+  ['Verse', () => insertVerse()],
+  ['Find later', () => findLater()],
+  ['Time', () => { const s = state(), t = now(); put({ text: s.text.slice(0, s.at) + t + s.text.slice(s.at), at: s.at + t.length }); }],
+  ['Speaker', () => insertSpeaker()],
+  ['Hymn', () => insertHymn()],
+  ['Date', () => put(ed.addDate(state(), now())) || say('This note already has a date')],
+];
+function toolbar() {
+  $('#keys').innerHTML = look.toolbar.map(k => `<button type="button" data-key="${k}">${k}</button>`).join('') + '<button type="button" aria-label="More writing tools">•••</button>';
+}
+$('#keys').addEventListener('pointerdown', e => e.preventDefault());
+$('#keys').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  buzz();
+  if (b.dataset.key) return runKey(b.dataset.key);
+  const a = box.selectionStart, z = box.selectionEnd;
+  const back = () => { box.focus(); box.setSelectionRange(a,z); };
+  menu('Writing tools', [...keys.map(([k]) => [k, () => { back(); runKey(k); }]), ['Customize toolbar', customize]], back);
+};
+function runKey(name) { before = state(); keys.find(([k]) => k === name)?.[1](); }
+function customize() {
+  const list = new Set(look.toolbar);
+  sheet('Choose up to five keys', '<div class="fields">' + keys.map(([name]) => `<button type="button" class="pick ${list.has(name) ? 'on' : ''}">${name}</button>`).join('') + '</div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Save</button></div>', () => {
+    look.toolbar = [...list]; prefs(); toolbar(); closeSheet(); box.focus();
+  });
+  form.onclick = e => {
+    const b = e.target.closest('.pick');
+    if (!b) return;
+    if (!list.delete(b.textContent)) {
+      if (list.size >= 5) return say('Remove a key first');
+      list.add(b.textContent);
+    }
+    b.classList.toggle('on');
+  };
+}
+
+/** A sheet with a search box and a list; done(chosen values) */
+function choose(title, hint, first, find, done, many = false) {
+  const s = state(), on = new Map();
+  let shown = [];
+  sheet(title, `<input name="q" placeholder="${hint}" autocomplete="off" autocapitalize="off" autocorrect="off"><div class="fields"></div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Insert</button></div>`, () => {
+    if (box.value !== s.text) { say('This note changed while the picker was open. Please try again.'); return; }
+    const got = on.size ? [...on.values()] : shown.length === 1 ? [shown[0].value] : [];
+    if (!got.length) { say('Pick one first'); return false; }
+    closeSheet(); box.focus(); box.setSelectionRange(s.at, s.at); before = s;
+    done(got, s);
+  }, () => { box.focus(); box.setSelectionRange(s.at, s.at); });
+  const list = form.querySelector('.fields');
+  let turn = 0;
+  const draw = async () => {
+    const t = ++turn;
+    on.clear(); shown = []; list.textContent = 'Looking…';
+    let r;
+    try { r = await find(form.q.value.trim()); } catch (e) { r = e.message; }
+    if (t !== turn || $('#sheet').hidden || !list.isConnected) return;
+    shown = Array.isArray(r) ? r : []; on.clear();
+    shown.forEach((x, i) => { if (x.on) on.set(i, x.value); });
+    list.innerHTML = shown.map((x, i) => `<div class="pick${x.on ? ' on' : ''}" data-i="${i}"><span>${escHtml(x.label)}${x.more ? `<small>${escHtml(x.more)}</small>` : ''}</span></div>`).join('') || `<div class="none">${escHtml(typeof r === 'string' ? r : '')}</div>`;
+  };
+  let timer;
+  form.q.oninput = () => { ++turn; on.clear(); shown = []; list.textContent = ''; clearTimeout(timer); timer = setTimeout(() => { if (list.isConnected) draw(); }, 180); };
+  list.onclick = (e) => {
+    const p = e.target.closest('[data-i]');
+    if (!p) return;
+    const i = +p.dataset.i;
+    if (!many) { on.clear(); on.set(i, shown[i].value); return form.requestSubmit(); }
+    if (!on.delete(i)) on.set(i, shown[i].value);
+    p.classList.toggle('on', on.has(i));
+  };
+  form.q.value = first; form.q.focus(); form.q.select(); draw();
+}
+function insertVerse(query = '') {
+  const s = state(), n = s.text.slice(0, s.at).split('\n').length, lines = s.text.split('\n').slice(0, n), line = lines[n - 1], here = noteRefs(lines)[n - 1].at(-1);
+  const ref0 = here ? line.slice(here.from, here.to) : '';
+  choose('Insert verses', 'Reference or words from a verse', query || here?.display || '', async (q) => {
+    const ref = verseQuery(q);
+    if (!ref) {
+      if (q.length < 2) return 'Type a reference or a phrase';
+      const r = await searchVerseText(q);
+      return r.error || r.verses.map(v => ({ label: v.ref + ' ' + v.text, value: [v.ref + ' ' + v.text] }));
+    }
+    const { verses } = await fetchVerses(ref, { translation: 'kjv' });
+    return verses.flatMap((v) => [{ label: `${v.ref} ${v.text}`, value: [`${v.ref} ${v.text}`], on: true },
+      ...(v.notes || []).map(([mark, word, paras]) => ({ label: `Note ${mark} ${word}`, more: paras[0].slice(0, 140), value: [`${v.ref}, note ${mark}${word ? ` (${word})` : ''}: ${paras[0]}`, ...paras.slice(1)] }))]);
+  }, (got, at) => put(ed.insertBelow(at, got.flat().map((l) => '> ' + l), ref0)), true);
+}
+function findLater() {
+  const s = state(), back = () => { box.focus(); box.setSelectionRange(s.at, s.at); };
+  sheet('Quote to find later', '<div class="fields"><input name="q" placeholder="Words to look for" autocomplete="off" autocapitalize="off"><input name="where" placeholder="Where: lee; cwwl 1958; romans (can be empty)" autocomplete="off" autocapitalize="off"></div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Add</button></div>', (f) => {
+    const q = f.q.value.trim(), where = f.where.value.trim();
+    if (!q) { say('Write what to look for'); return false; }
+    closeSheet(); back(); before = s;
+    put(ed.insertBelow(s, [`Find: ${q}${where ? ` / ${where}` : ''}`]));
+  }, back);
+  form.q.focus();
+}
+const initials = (name) => { const p = name.toLowerCase().split(/[ .-]+/).filter(Boolean).map((w) => w[0]); return p.length < 2 ? [] : [p.join(''), p[0] + p.at(-1)]; };
+function insertSpeaker() {
+  choose('Speaker', 'Name or initials', '', (q) => {
+    const t = q.toLowerCase(), all = speakers.map((l) => l.split(/\s*=\s*/)), out = [];
+    for (const test of [(n, own) => own?.toLowerCase() === t || initials(n).includes(t), (n) => n.toLowerCase().split(/[ .-]+/).some((w) => w.startsWith(t))])
+      for (const [n, own] of all) if ((!t || test(n, own)) && !out.includes(n)) out.push(n);
+    const list = out.map((n) => ({ label: n, value: n }));
+    if (q && !out.some((n) => n.toLowerCase() === t)) list.push({ label: `“${q}”`, more: 'a new name', value: q });
+    return list;
+  }, ([name], at) => put(ed.speaker(at, name, clock())));
+}
+function insertHymn() {
+  choose('Hymns', '499, or words from it', '', async (q) => {
+    if (!q) return '';
+    const { exact, hymns } = findHymns(await allHymns(), q);
+    return hymns.length ? hymns.map((h) => ({ label: `${h[0] || ''} ${h[1]}`.trim(), more: h[3], value: `${h[0] || ''} ${h[1]}`.trim(), on: exact })) : 'No hymn has those words';
+  }, (got, at) => put(ed.hymns(at, got)), true);
+}
+
+/* the visible part above the keyboard */
+function fit() {
+  const v = window.visualViewport, w = $('#write'), sh = $('#sheet');
+  document.body.classList.toggle('keyboard', !!v && innerHeight - v.height > 120);
+  for (const el of [w, sh]) { el.style.top = (v?.offsetTop || 0) + 'px'; el.style.height = (v?.height || innerHeight) + 'px'; }
+}
+visualViewport?.addEventListener('resize', () => { fit(); refreshEditor(); });
+visualViewport?.addEventListener('scroll', fit);
+
+/* ── sheets ── */
+let form = $('#sheet form'), onCancel = null;
+function sheet(title, html, submit, cancel) {
+  const fresh = document.createElement('form'); // drops the last sheet's handlers
+  form.replaceWith(fresh); form = fresh;
+  onCancel = cancel || null;
+  form.innerHTML = (title ? `<h2>${escHtml(title)}</h2>` : '') + html;
+  form.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) cancelSheet(); });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const current = form;
+    if (submit?.(current) !== false && current === form) closeSheet();
+  };
+  $('#sheet').hidden = false;
+  for (const screen of document.querySelectorAll('body > section')) screen.inert = true;
+  form.setAttribute('role', 'dialog');
+  form.setAttribute('aria-modal', 'true');
+  form.setAttribute('aria-label', title || 'Verses');
+  // A drag beginning on the sheet handle or title can be cancelled by sliding back.
+  const handle = document.createElement('div');
+  handle.className = 'handle';
+  form.prepend(handle);
+  let touch;
+  const panel = form;
+  panel.addEventListener('pointerdown', e => {
+    if (!e.target.matches('.handle, h2') || e.button !== 0) return;
+    touch = e.clientY; panel.setPointerCapture(e.pointerId);
+  });
+  panel.addEventListener('pointermove', e => {
+    if (touch !== undefined) panel.style.transform = 'translateY(' + Math.max(0, e.clientY - touch) + 'px)';
+  });
+  function finishDrag(e) {
+    if (touch === undefined) return;
+    const distance = e.clientY - touch;
+    touch = undefined;
+    panel.style.transform = '';
+    if (e.type === 'pointerup' && distance > Math.min(100,panel.clientHeight * .28)) cancelSheet();
+  }
+  panel.addEventListener('pointerup', finishDrag);
+  panel.addEventListener('pointercancel', finishDrag);
+  fit(); return form;
+}
+function closeSheet() {
+  $('#sheet').hidden = true; onCancel = null;
+  for (const screen of document.querySelectorAll('body > section')) screen.inert = false;
+}
+function cancelSheet() { const c = onCancel; closeSheet(); c?.(); }
+$('#sheet').onclick = (e) => { if (e.target === $('#sheet')) cancelSheet(); };
+
+// A menu always closes before the selected action can open a new sheet.
+function menu(title, entries, cancel) {
+  const items = entries.filter(Boolean);
+  const panel = sheet(title, '<div class="fields actions">' + items.map(([label], i) =>
+    `<button type="button" data-action="${i}">${escHtml(label)}</button>`).join('') +
+    '</div><button type="button" data-close>Cancel</button>', undefined, cancel);
+  for (const button of panel.querySelectorAll('[data-action]')) {
+    const label = button.textContent;
+    const symbol = [['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
+    if (label === 'Move to Trash') button.classList.add('danger');
+    if (symbol) button.insertAdjacentHTML('afterbegin', icon(symbol[0]));
+  }
+  panel.onclick = e => {
+    const b = e.target.closest('[data-action]');
+    if (!b) return;
+    closeSheet(); buzz(); items[b.dataset.action][1]();
+  };
+}
+const page = $('#page'), doc = $('#doc');
+let scrollTimer;
+page.onscroll = () => {
+  if (!open || writing || $('#read').hidden) return;
+  look.positions[open] = page.scrollTop;
+  clearTimeout(scrollTimer); scrollTimer = setTimeout(prefs, 250);
+};
+function jumpTo(n) {
+  selectedLine = n;
+  const target = doc.children[n - 1];
+  if (!target) return;
+  if (!target.getClientRects().length) {
+    document.body.classList.remove('outline-only');
+    folded.clear(); fold(linesOf(open));
+  }
+  page.scrollTop += target.getBoundingClientRect().top - page.getBoundingClientRect().top - 10;
+  target.animate?.([{ backgroundColor: 'var(--sel)' }, { backgroundColor: 'transparent' }], 1100);
+}
+function focusMode() {
+  $('#leaveFocus').hidden = !document.body.classList.toggle('focus');
+}
+$('#leaveFocus').onclick = focusMode;
+function outlineMode() {
+  if (!doc.querySelector('.pt,.h')) return say('No outline points in this note');
+  document.body.classList.toggle('outline-only');
+}
+function foldAll(collapse) {
+  document.body.classList.remove('outline-only');
+  folded.clear();
+  const lines = linesOf(open);
+  if (collapse) for (const p of points(lines)) folded.add(p.line);
+  fold(lines);
+}
+async function expandRefs(el) {
+  const refs = [...el.querySelectorAll('.cm-ref')].filter(r => !r.closest('.st,.vs')).map(r => parseQuery(r.dataset.ref || r.textContent)).filter(Boolean);
+  if (!refs.length) return;
+  const div = document.createElement('div');
+  div.className = 'vs'; el.insertBefore(div, el.querySelector('.st'));
+  div.textContent = 'Loading verses…';
+  const seen = new Set();
+  const results = await Promise.all(refs.map(r => fetchVerses(r, { translation: 'kjv' }).catch(() => null)));
+  div.innerHTML = results.map(r => r ? r.verses.filter(v => !seen.has(v.ref) && seen.add(v.ref)).map(v =>
+    `<p class="${look.marks.includes(v.ref) ? 'marked' : ''}"><b>${escHtml(v.ref)}</b> ${escHtml(v.text)}</p>`).join('') : 'Verse unavailable').join('');
+}
+function toggleVerses(n) {
+  document.body.classList.remove('outline-only');
+  if (n && !doc.children[n-1]?.querySelector('.cm-ref')) {
+    const p = points(linesOf(open)).find(p => p.line <= n && n <= p.last);
+    if (!p || !doc.children[p.line-1]?.querySelector('.cm-ref')) return say('No references in this point');
+    n = p.line;
+  }
+  if (!n) {
+    expanded = !expanded && !single.size; single.clear();
+    if (expanded) folded.clear();
+  }
+  else {
+    if (expanded) {
+      expanded = false;
+      for (const el of doc.querySelectorAll('.vs')) single.add([...doc.children].indexOf(el.parentElement) + 1);
+    }
+    if (!single.delete(n)) single.add(n);
+  }
+  drawNote();
+}
+function navigate(search = false) {
+  const lines = linesOf(open);
+  const list = points(lines);
+  const panel = sheet(search ? 'Find in note' : 'Jump to a point',
+    '<input name="term" type="search" placeholder="Search this note" autocomplete="off"><div class="fields"></div><button type="button" data-close>Close</button>');
+  const redraw = () => {
+    const q = panel.term.value.trim().toLowerCase();
+    const rows = q ? lines.flatMap((text,i) => text.toLowerCase().includes(q) ? [{ line: i+1, text }] : []) :
+      [...list.map(p => ({ line:p.line, text:p.path + '  ' + p.text })), ...lines.flatMap((text,i) => /^#+\s/.test(text) ? [{ line:i+1, text }] : [])].sort((a,b) => a.line - b.line);
+    panel.querySelector('.fields').innerHTML = rows.map(({line,text}) => `<button type="button" data-line="${line}">${escHtml(text)}</button>`).join('') || '<p>No matches</p>';
+  };
+  panel.onclick = e => { const b = e.target.closest('[data-line]'); if (b) { closeSheet(); jumpTo(+b.dataset.line); } };
+  panel.term.oninput = redraw; redraw();
+  panel.onsubmit = e => { e.preventDefault(); panel.querySelector('[data-line]')?.click(); };
+  if (search) panel.term.focus();
+}
+$('#jump').onclick = () => menu('Reading', [
+  ['Jump to a point', () => navigate()], ['Find in note', () => navigate(true)],
+  [document.body.classList.contains('outline-only') ? 'Show notes' : 'Outline only', outlineMode],
+  [expanded || single.size ? 'Hide verses' : 'Show all verses', () => toggleVerses()],
+  ['Collapse all', () => foldAll(true)], ['Expand all', () => foldAll(false)],
+  [$('#leaveFocus').hidden ? 'Focus mode' : 'Exit focus', focusMode],
+]);
+function markVerse(text) {
+  look.marks = look.marks.includes(text) ? look.marks.filter(x => x !== text) : [...look.marks, text];
+  prefs(); drawNote();
+}
+function verseMenu(text, line) {
+  const ref = parseQuery(text);
+  if (!ref) return;
+  const path = open;
+  const read = () => fetchVerses(ref, { translation: 'kjv' });
+  menu(ref.display, [
+    ['Read and see footnotes', () => verses(text, line)],
+    ['Insert below', () => { write(lineEnd(textOf(path), line)); insertVerse(text); }],
+    ['Copy verse text', async () => {
+      try {
+        const copy = read().then(r => r.verses.map(v => v.ref + ' ' + v.text).join('\n'));
+        if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': copy.then(t => new Blob([t], {type:'text/plain'})) })]);
+        else await navigator.clipboard.writeText(await copy);
+        say('Copied');
+      } catch { say('Could not copy this verse'); }
+    }],
+    [look.marks.includes(text) ? 'Remove highlight' : 'Highlight reference', () => markVerse(text)],
+    ['Find related notes', () => {
+      const rows = [...notes.values()].flatMap(n => {
+        const hit = findVerse(n.text, ref)[0];
+        return hit ? [[ed.titleOf(n.path, n.text).title, () => { if (n.path !== open) go(n.path); jumpTo(hit); }]] : [];
+      });
+      menu(rows.length + ' related notes', rows);
+    }],
+  ]);
+}
+
+function lineNumber(target) { return [...doc.children].indexOf(target.closest('.ln')) + 1; }
+function editLine({target, x, y}) {
+  const n = lineNumber(target);
+  if (!n || target.closest('a,.cm-ref,.st,.vs,.mk')) return false;
+  const row = doc.children[n-1], src = linesOf(open)[n-1];
+  let at = lineEnd(textOf(open), n);
+  const pos = document.caretPositionFromPoint?.(x, y), range = document.caretRangeFromPoint?.(x, y);
+  const node = pos?.offsetNode || range?.startContainer;
+  if (node?.nodeType === Node.TEXT_NODE && row.contains(node)) {
+    const offset = pos?.offset ?? range.startOffset;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(row); prefix.setEnd(node, offset);
+    const visible = prefix.toString().length;
+    let length = row.textContent.length;
+    for (const extra of row.querySelectorAll(':scope > .vs,:scope > .st')) length -= extra.textContent.length;
+    at -= src.length - Math.min(src.length, Math.round(src.length * visible / Math.max(length, 1)));
+  }
+  window.getSelection()?.removeAllRanges(); write(at);
+  return true;
+}
+function level(n, deeper) {
+  const text = textOf(open), s = ed.shiftPoint({ text, at: lineEnd(text,n) }, deeper);
+  if (!s) return say('Cannot move this point any further');
+  snapshot(open); setText(open,s.text); drawNote(); buzz();
+}
+gestures(doc, {
+  double: editLine,
+  hold(target) {
+    const n = lineNumber(target), ref = target.closest('.cm-ref');
+    if (!n || target.closest('.st,.vs')) return false;
+    if (ref) verseMenu(ref.dataset.ref || ref.textContent,n);
+    else menu('Paragraph', [
+      ['Edit here', () => write(lineEnd(textOf(open),n))],
+      target.closest('.pt') && ['Indent point', () => level(n,true)],
+      target.closest('.pt') && ['Promote point', () => level(n,false)],
+      ['Highlight words', () => { write(lineEnd(textOf(open),n)); say('Select words, then tap ••• → Highlight'); }],
+      ['Copy paragraph', () => navigator.clipboard.writeText(linesOf(open)[n-1]).then(() => say('Copied'), () => say('Copy unavailable'))],
+    ]);
+    buzz(); return true;
+  },
+  swipe({target,x}, dx) {
+    if (dx > 0 && (x < 38 || !target.closest('.pt'))) { $('.back').click(); return true; }
+    if (!target.closest('.pt') || target.closest('.st,.vs')) return false;
+    level(lineNumber(target),dx > 0); return true;
+  },
+});
+gestures($('#list'), {
+  hold(target) {
+    const path = target.closest('[data-path]')?.dataset.path;
+    if (!path) return false;
+    buzz(); noteMenu(path); return true;
+  },
+});
+
+function questions(q) {
+  const results = [];
+  for (const n of notes.values()) {
+    if (!isStudy(n.path)) continue;
+    const path = messageOf(n.path);
+    for (const b of blocks(linesOf(n.path))) {
+      if (b.kind !== 'q' || b.body.join('').trim() || ![path,b.text].join(' ').toLowerCase().includes(q.toLowerCase())) continue;
+      const attr = notes.has(path) ? `data-path="${escHtml(path)}" data-question="${b.line}"` : `data-path="${escHtml(n.path)}"`;
+      results.push(`<div class="row" ${attr}><b>${escHtml(b.text || b.label)}</b><span>${escHtml(ed.titleOf(path,textOf(path)).title)}</span></div>`);
+    }
+  }
+  $('#list').innerHTML = results.join('') || '<div class="none">No unanswered questions here.</div>';
+}
+
+function noteMenu(path) {
+  if (!notes.has(path)) return;
+  const pinned = look.pins.includes(path);
+  menu(ed.titleOf(path, textOf(path)).title, [
+    [pinned ? 'Unpin' : 'Pin note', () => {
+      look.pins = pinned ? look.pins.filter(p => p !== path) : [...look.pins,path];
+      prefs(); if (!open) drawList(); else say(pinned ? 'Unpinned' : 'Pinned');
+    }],
+    !isStudy(path) && ['Rename', () => renameNote(path)],
+    !isStudy(path) && ['Move to a folder', () => moveSheet(path)],
+    ['Version history', () => historySheet(path)],
+    ['Share or export', () => shareSheet(path)],
+    open && ['Find in note', () => navigate(true)],
+    open && ['Reading controls', () => $('#jump').click()],
+    ['Move to Trash', () => sheet('Move to Trash?', '<p>You can restore this note from Trash.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Move to Trash</button></div>', () => remove(path))],
+  ]);
+}
+function renameNote(path) {
+  const panel = sheet('Rename note', '<input name="filename" autocomplete="off"><p>The study note follows the new filename.</p><div class="buttons"><button data-close type="button">Cancel</button><button class="main">Rename</button></div>', f => {
+    const name = f.filename.value.trim().replace(/\.md$/i,'');
+    if (!name || name !== folderName(name) || name.includes('/') || /\.study$/i.test(name)) { say('Enter a valid filename'); return false; }
+    moveTo(path,dirOf(path),name + '.md');
+  });
+  panel.filename.value = path.split('/').pop().slice(0,-3);
+  panel.filename.select();
+}
+async function api(path, body = {}) {
+  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'X-Jot': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(path === 'pdf' ? 70000 : 15000) });
+  if (!r.ok) throw new Error('Cannot retrieve ' + path);
+  return path === 'pdf' ? r.blob() : r.json();
+}
+
+let loadingQuotes = false;
+async function updateQuotes(stamp) {
+  if (loadingQuotes) return;
+  loadingQuotes = true;
+  try {
+    const rows = await api('quotes');
+    library = { stamp, rows };
+    await save('kv', library, 'library');
+  } catch { /* keep the previous library and retry next sync */ }
+  finally { loadingQuotes = false; }
+}
+function insertQuote() {
+  const rows = [...(library.rows || [])];
+  // Include excerpts already inserted into local notes.
+  for (const { text } of notes.values()) {
+    let paras = [];
+    for (const line of text.split('\n')) {
+      const q = /^\s*>\s?(.*)/.exec(line)?.[1];
+      if (!q) paras = [];
+      else if (q.startsWith('— ') && paras.length) { rows.push({ paras, cite: q.slice(2) }); paras = []; }
+      else paras.push(q);
+    }
+  }
+  choose('Offline quotes', 'Words, or lee / nee / ls + words', '', async q => {
+    if (q.length < 2) return 'Search saved excerpts and downloaded footnotes';
+    const panel = form;
+    const own = quoteMatches(rows,q);
+    const more = await offlineFootnotes(q, 60 - own.length, () => panel === form && !$('#sheet').hidden && panel.q.value.trim() === q);
+    return own.length || more.length ? [...own, ...more] : 'No matches in downloaded material';
+  }, (got,s) => put(ed.insertBelow(s, got.flat().map(l => '> ' + l))), true);
+}
+
+function snapshot(path) {
+  const n = notes.get(path);
+  if (!n?.text || versions[path]?.[0]?.text === n.text) return;
+  const saved = versions[path] ||= [];
+  saved.unshift({ text: n.text, time: Date.now() });
+  saved.length = Math.min(saved.length,12);
+  // Bound local history independently of the Mac's git history.
+  const all = Object.entries(versions).flatMap(([key, rows]) => rows.map(r => ({ key, ...r }))).sort((a,b) => b.time - a.time);
+  let size = 0;
+  for (const { key, text } of all) if ((size += text.length) > 8000000) versions[key].pop();
+  save('kv', versions, 'versions');
+}
+async function historySheet(path) {
+  const original = textOf(path);
+  const panel = sheet('Version history', '<p>Checking the Mac…</p><div class="fields actions"></div><button type="button" data-close>Close</button>');
+  const seen = new Set([original]);
+  const append = (rows, label) => {
+    for (const { time, text } of rows) {
+      if (seen.has(text)) continue;
+      seen.add(text);
+      const button = document.createElement('button');
+      button.textContent = label + ' · ' + new Date(time).toLocaleString() + ' · ' + text.length + ' characters';
+      button.onclick = () => {
+        const preview = sheet('Earlier version', '<div class="fields words"></div><p>The current text will be saved in local history.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Restore version</button></div>', () => {
+          if (!notes.has(path) || textOf(path) !== original) { say('This note changed. Reopen history.'); return; }
+          snapshot(path); setText(path,text);
+          if (open === path) drawNote(); else drawList();
+          say('Version restored');
+        });
+        preview.querySelector('.words').textContent = text;
+      };
+      button.type = 'button'; panel.querySelector('.fields').append(button);
+    }
+  };
+  append(versions[path] || [],'Phone');
+  try {
+    append(await api('history',{path}), 'Mac');
+    panel.querySelector('p').textContent = seen.size > 1 ? 'Choose a version to preview.' : 'No earlier versions yet.';
+  } catch { panel.querySelector('p').textContent = 'Only phone history is available offline.'; }
+}
+
+async function sendFile(file) {
+  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function shareSheet(path) {
+  const lines = linesOf(path).filter(l => !FIND.test(l)), title = ed.titleOf(path, textOf(path)).title;
+  const filename = title.replace(/[/\\:]/g, '-').slice(0,80);
+  const share = file => sendFile(file).catch(e => { if (e.name !== 'AbortError') say('Sharing unavailable'); });
+  menu('Share or export', [
+    ['Copy formatted note', async () => {
+      try {
+        if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([formatted(lines)], { type:'text/html' }),
+          'text/plain': new Blob([plain(lines)], { type:'text/plain' }),
+        })]);
+        else await navigator.clipboard.writeText(plain(lines));
+        say('Copied');
+      } catch { say('Could not copy. Try sharing the HTML file.'); }
+    }],
+    ['Share formatted HTML', () => share(new File([formatted(lines)],filename+'.html',{type:'text/html'}))],
+    ['Export PDF via Mac', async () => {
+      const panel = sheet('Creating PDF', '<p>Preparing a PDF on your Mac…</p><button type="button" data-close>Cancel</button>');
+      try {
+        const data = await api('pdf',{text:lines.join('\n'),title});
+        if (panel === form && !$('#sheet').hidden) menu('PDF ready', [['Share or save PDF', () => share(new File([data],filename+'.pdf',{type:'application/pdf'}))]]);
+      } catch { panel.querySelector('p').textContent = 'The Mac could not create a PDF. Try Print / Save PDF on this device.'; }
+    }],
+    ['Print / Save PDF on device', () => {
+      $('#printNote')?.remove();
+      const view = document.createElement('div');
+      view.id = 'printNote';
+      view.innerHTML = new DOMParser().parseFromString(formatted(lines),'text/html').body.innerHTML;
+      document.body.append(view);
+      window.addEventListener('afterprint', () => view.remove(), { once:true });
+      window.print();
+    }],
+  ]);
+}
+
+function tutorial() {
+  look.tourDismissed = true; prefs();
+  mobileTour({ sheet, close:closeSheet, step:look.tourStep || 0, save: step => { look.tourStep = step; prefs(); } });
+}
+function invite() {
+  const panel = sheet('Welcome to Jot', '<p>Try a short touch tutorial? Practice with examples, then return anytime using ? on the Notes screen.</p><label><input type="checkbox" name="skip"> Don’t ask again</label><div class="buttons"><button type="button" data-close>Not now</button><button type="button" class="main">Start tutorial</button></div>', undefined, () => {
+    if (panel.skip.checked) { look.tourDismissed = true; prefs(); }
+  });
+  panel.querySelector('.main').onclick = tutorial;
+}
+$('#help').onclick = tutorial;
+
+// Hardware keyboards use normal-mode sequences in the reader and insert keys in the editor.
+let prefix = '', prefixTimer;
+document.addEventListener('keydown', e => {
+  if ($('#sheet').hidden && e.target.matches('.row') && ['Enter',' '].includes(e.key)) {
+    e.preventDefault(); e.target.click(); return;
+  }
+  if (e.isComposing || e.altKey || e.key === 'Shift' || e.key === 'Control') return;
+  if (!$('#sheet').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); cancelSheet(); }
+    return;
+  }
+  const key = e.ctrlKey ? 'Ctrl-' + e.key.toUpperCase() : e.metaKey ? 'Cmd-' + e.key.toLowerCase() : e.shiftKey && e.key === 'Tab' ? 'Shift-Tab' : e.key;
+  const click = id => () => $(id).click();
+  const action = fn => { e.preventDefault(); fn(); };
+  if (writing) {
+    if (isStudy(writing) && key === 'Ctrl-J') return action(nextQuestion);
+    const commands = { 'Ctrl-J':'Next', 'Ctrl-L':'Verse','Ctrl-F':'Note ¹','Ctrl-D':'Margin','Ctrl-T':'Time','Ctrl-Q':'Quote', Tab:'⇥', 'Shift-Tab':'⇤' };
+    if (Object.hasOwn(commands,key)) return action(() => runKey(commands[key]));
+    if (key === 'Escape') return action(click('#done'));
+    if (key === 'Cmd-z' || key === 'Ctrl-Z') return action(click(e.shiftKey ? '#redo' : '#undo'));
+    return;
+  }
+  if (key === 'Cmd-n') return action(click('#new'));
+  if (!open || e.target.closest('input,textarea')) return;
+  if (!prefix && ['g','z'].includes(key)) {
+    prefix = key; clearTimeout(prefixTimer); prefixTimer = setTimeout(() => { prefix = ''; }, 1200);
+    e.preventDefault(); return;
+  }
+  const cmd = prefix + key; prefix = '';
+  const ref = () => doc.children[selectedLine-1]?.querySelector('.cm-ref')?.dataset.ref;
+  const edit = () => write(lineEnd(textOf(open),selectedLine));
+  const study = () => {
+    const target = isStudy(open) ? messageOf(open) : studyOf(open);
+    if (notes.has(target)) go(target);
+    else if (!isStudy(open)) ask({ kind:'q' });
+    else say('The message is not on this phone');
+  };
+  const tool = k => () => { edit(); if (k === 'Next' && isStudy(open)) nextQuestion(); else runKey(k); };
+  const visit = kind => {
+    if (!isStudy(open)) return ask({ kind });
+    const target = messageOf(open);
+    if (!notes.has(target)) return say('The message is not on this phone');
+    const current = blocks(linesOf(open)).filter(b => b.line <= selectedLine).at(-1);
+    go(target);
+    ask({ kind, block: current?.kind === kind ? current.line : undefined });
+  };
+  const map = {
+    gO:outlineMode, gB:() => toggleVerses(), gb:() => toggleVerses(selectedLine),
+    zM:() => foldAll(true), zR:() => foldAll(false), za:() => {
+      if (!folded.delete(selectedLine)) folded.add(selectedLine);
+      fold(linesOf(open));
+    },
+    j:() => jumpTo(Math.min(doc.children.length, selectedLine + 1)), k:() => jumpTo(Math.max(1, selectedLine - 1)),
+    gg:() => jumpTo(1), G:() => jumpTo(doc.children.length),
+    '/':() => navigate(true), 'Cmd-f':() => navigate(true), i:edit, A:edit, 'Cmd-o':click('.back'), gl:click('.back'),
+    go:study, gr:() => {
+      if (!ref()) return say('Select a line with a reference');
+      collection = ''; folder = ''; $('#find').value = ref(); $('.back').click();
+    },
+    ga:() => visit('q'), gA:() => visit('s'), gy:() => shareSheet(open), 'g?':tutorial,
+    gs:tool('Speaker'), gS:tool('Speaker'), gh:tool('Hymn'), gn:tool('Note ¹'), gd:tool('Date'), Q:tool('Quote'),
+    K:() => ref() ? verses(ref(),selectedLine) : tool('Verse')(), 'Ctrl-L':tool('Verse'), 'Ctrl-J':tool('Next'),
+    Escape:() => document.body.classList.contains('focus') ? focusMode() : $('.back').click(),
+  };
+  if (Object.hasOwn(map,cmd)) action(map[cmd]);
+});
+
+/* ── start ── */
+const [n0, i0, sp, th, lk, op0, bin0, dirs0, lib, history0] = await Promise.all([tx('notes', 'readonly', (s) => s.getAll()), tx('ideas', 'readonly', (s) => s.getAll()), ...['speakers', 'themes', 'look', 'ops', 'bin', 'dirs', 'library', 'versions'].map((k) => tx('kv', 'readonly', (s) => s.get(k)))]);
+for (const n of n0) notes.set(n.path, n);
+ideas = i0; speakers = sp || speakers; themes = th || themes; look = { ...look, ...lk }; ops = op0 || ops; bin = bin0 || bin; dirs = dirs0 || dirs;
+library = lib || {}; versions = history0 || {};
+toolbar();
+history.replaceState(null, '');
+dress(); show('home'); sync();
+if (!look.tourDismissed) invite();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((r) => r.active.postMessage('fill')).catch(() => {});

@@ -1,0 +1,67 @@
+#!/bin/sh
+# jot phone       put jot on your phone: starts its server now and at every login, gives it a
+#                 private address on your Tailscale network, and copies that address
+# JOT_PHONE_USER=login jot phone    answer that Tailscale account instead of this Mac's own; it is
+#                 remembered until `jot phone off`
+# jot phone off   take it down again (notes are not touched)
+root=$(cd "$(dirname "$0")/.." && pwd)
+label=com.jot.phone
+plist=$HOME/Library/LaunchAgents/$label.plist
+port=4749
+ts=$(command -v tailscale || ls /usr/local/bin/tailscale /opt/homebrew/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale 2>/dev/null | head -1)
+fail() { echo "jot: $1" >&2; exit 1; }
+[ -n "$ts" ] || fail 'Tailscale is not installed on this Mac (https://tailscale.com/download)'
+
+node=$(command -v node) || fail 'node not found'
+# the HTTPS port Tailscale serves jot on, or (with "free") the first one nothing else is on
+web() {
+  "$ts" serve status --json 2>/dev/null | "$node" -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{
+    let j={};try{j=JSON.parse(s)||{}}catch{}
+    const at=(k)=>k.slice(k.lastIndexOf(":")+1), web=Object.entries(j.Web||{});
+    const ours=web.find(([,w])=>Object.values(w.Handlers||{}).some((h)=>h.Proxy==="http://127.0.0.1:"+process.argv[1]));
+    const used=new Set([...web.map(([k])=>at(k)),...Object.keys(j.TCP||{})]);
+    console.log(ours?at(ours[0]):process.argv[2]?["443","8443","10000","8444","8445"].find((p)=>!used.has(p))||"":"")})' "$port" "${1-}"
+}
+
+if [ "${1-}" = off ]; then
+  at=$(web)
+  [ -z "$at" ] || "$ts" serve --https="$at" off
+  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
+  rm -f "$plist"
+  echo 'jot: the phone version is off'
+  exit
+fi
+
+[ -f "$root/dist/phone.html" ] || fail "run \`npm run build\` in $root first"
+host=$("$ts" status --json 2>/dev/null | "$node" -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(j.BackendState==="Running")console.log(j.Self.DNSName.replace(/\.$/,""))}catch{}})')
+[ -n "$host" ] || fail 'Tailscale is not connected; open it and sign in'
+on=$(web)
+at=${on:-$(web free)}
+[ -n "$at" ] || fail 'Tailscale already serves other things on every port jot could use; see `tailscale serve status`'
+[ "$at" = 443 ] || host=$host:$at
+
+user=${JOT_PHONE_USER:-$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:JOT_PHONE_USER' "$plist" 2>/dev/null)}
+case $user in *[!A-Za-z0-9@._+-]*) fail 'JOT_PHONE_USER is not a Tailscale login' ;; esac
+
+mkdir -p "$(dirname "$plist")"
+cat > "$plist" <<END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$node</string><string>$root/phone.mjs</string></array>
+  <key>EnvironmentVariables</key><dict><key>JOT_NOTES</key><string>${JOT_NOTES:-$HOME/jot-notes}</string>${user:+<key>JOT_PHONE_USER</key><string>$user</string>}<key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/jot-phone.log</string>
+  <key>StandardErrorPath</key><string>/tmp/jot-phone.log</string>
+</dict>
+</plist>
+END
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null && sleep 1
+launchctl bootstrap "gui/$(id -u)" "$plist" || fail 'could not start the phone server'
+[ -n "$on" ] || "$ts" serve --bg --https="$at" "$port" > /dev/null || fail 'Tailscale would not serve it; its message is above'
+printf 'https://%s/' "$host" | /usr/bin/pbcopy
+echo "jot: on your phone, with Tailscale on, open  https://$host/  (copied)"
+echo '     then Share → Add to Home Screen'

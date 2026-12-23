@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="jot">
+<meta name="theme-color" content="#0d0d0c">
+<title>jot</title>
+<link rel="manifest" href="/phone.webmanifest">
+<link rel="icon" href="/phone-icon.png">
+<link rel="apple-touch-icon" href="/phone-icon.png">
+<link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/live.css">
+<link rel="stylesheet" href="/src/phone.css">
+<link rel="stylesheet" href="/src/glass.css">
+</head>
+<body class="live phone">
+<section id="home">
+  <header>
+    <div class="identity"><h1>Jot</h1><button id="sync" class="plain" type="button" aria-label="Sync notes"></button></div>
+    <div class="glass"><button id="help" class="plain" type="button" aria-label="Mobile tutorial"></button><button id="look" class="plain" type="button" aria-label="Theme and text size">Aa</button></div>
+    <button id="idea" type="button" class="glass" aria-label="New idea"></button>
+  </header>
+  <label class="search"><input id="find" type="search" aria-label="Find notes" placeholder="Search notes or verses" autocomplete="off" autocapitalize="off" enterkeyhint="search"></label>
+  <nav id="folders" aria-label="Folders"></nav>
+  <div id="list" aria-label="Notes"></div>
+  <footer><nav id="views" aria-label="Collections"></nav><button id="new" type="button" class="main" aria-label="New note"></button></footer>
+</section>
+<section id="read" hidden>
+  <header><button class="plain back" type="button">‹ Notes</button><span id="where"></span><div class="glass"><button id="jump" class="plain" type="button" aria-label="Navigate outline">☰</button><button id="readingStyle" class="plain" type="button" aria-label="Reading settings">Aa</button><button id="more" class="plain" type="button" aria-label="Note actions">•••</button></div><button id="edit" class="plain" type="button">Edit</button></header>
+  <div id="page"><div id="study" hidden></div><main id="doc"></main></div>
+  <button hidden id="leaveFocus" type="button">Exit focus</button>
+  <footer><button id="ask" type="button">+ Question</button><button id="remark" type="button">+ Study note</button><button id="hide" type="button">Hide study</button></footer>
+</section>
+<section id="write" hidden>
+  <header><div class="glass"><button id="undo" class="plain" type="button">Undo</button><button id="redo" class="plain" type="button">Redo</button></div><span id="writeStatus"></span><button type="button" class="plain" id="previewToggle">Preview</button><button id="done" class="plain" type="button">Done</button></header>
+  <div id="mini" hidden></div>
+  <textarea id="text" autocapitalize="sentences" spellcheck="true" aria-label="Note"></textarea>
+  <div id="keys"></div>
+</section>
+<div id="sheet" hidden><form></form></div>
+<div id="toast" hidden role="status"></div>
+<script type="module" src="/src/phone.js"></script>
+</body>
+</html>

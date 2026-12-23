@@ -1,0 +1,37 @@
+#!/bin/sh
+# jot app [the same words as jot]   Vim and the preview in one window, as a Mac app
+# jot app build                     build it again (this happens by itself when it changed)
+# The app is ~/Applications/jot.app; it runs this folder's jot.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=${JOT_APP:-$HOME/Applications/jot.app}
+bin=$app/Contents/MacOS/jot
+make() {
+  command -v swiftc > /dev/null || { echo "jot: building the app needs Apple's command line tools: xcode-select --install" >&2; exit 1; }
+  [ -f "$root/dist/term.html" ] && [ -f "$root/dist/tutorial.html" ] || { echo "jot: run npm run build in $root first" >&2; exit 1; }
+  new=$(mktemp -d)
+  c=$new/jot.app/Contents
+  mkdir -p "$c/MacOS" "$c/Resources"
+  # shellcheck disable=SC2086
+  swiftc -O -parse-as-library -swift-version 5 $JOT_SWIFT -o "$c/MacOS/jot" "$root/app/jot.swift" -framework Cocoa -framework WebKit
+  sips -s format icns -z 512 512 "$root/public/phone-icon.png" --out "$c/Resources/jot.icns" > /dev/null
+  cp "$root/app/Info.plist" "$c/Info.plist"
+  plutil -replace JotRoot -string "$root" "$c/Info.plist"
+  codesign --force -s - "$new/jot.app" 2> /dev/null
+  mkdir -p "$(dirname "$app")"
+  rm -rf "$app"
+  mv "$new/jot.app" "$app"
+  rmdir "$new"
+}
+if [ "$1" = build ]; then make; echo "jot: built $app"; exit; fi
+if [ ! -x "$bin" ] || [ "$root/app/jot.swift" -nt "$bin" ] || [ "$root/app/Info.plist" -nt "$bin" ]; then
+  echo "jot: building the app…"
+  make
+fi
+# a file named from here must still be found from there
+[ $# -gt 0 ] && [ -e "$1" ] && set -- "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+in="$HOME/Library/Application Support/jot/open"
+mkdir -p "$in"
+note=$(mktemp "$in/XXXXXXXX")
+[ $# -gt 0 ] && printf '%s\0' "$@" > "$note"
+exec open -a "$app" "$note"

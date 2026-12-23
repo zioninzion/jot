@@ -1,0 +1,89 @@
+#!/bin/sh
+# jot              new blank note in Vim, with the live preview
+# jot NAME...      open or start a note by name in the notes folder (campus/romans too)
+# jot FILE...      open files anywhere the same way (talk.md, ./notes/x)
+# jot ls [WORDS]   list the notes, or those containing WORDS: open, rename, move, delete
+# jot ls eph 4:4   list the notes that mention a verse (or a chapter: eph 4)
+# jot last         open the note changed last
+# jot idea [WORDS] add an idea to the inbox in ideas.md; with no words, it asks for one
+# jot ideas        open ideas.md, to sort them
+# jot import FILE  make notes from an outline: PDF (scans too), Word or text
+# jot find         quotes to look up later (Find: lines), in all notes
+# jot pdf NAME     a note, or a whole folder, as a PDF for printing (--verses, --outline)
+# jot trash        deleted notes: bring them back, or remove them now
+# jot folder       show the notes folder in Finder
+# jot backup       back up now (it also happens by itself)
+# jot app [NAME]   Vim and the preview in one window, as a Mac app (jot app ls, and so on)
+# jot phone        put jot on your phone, through Tailscale (jot phone off: take it down)
+# jot help         show this
+# Notes go in $JOT_NOTES (default ~/jot-notes).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+notes=${JOT_NOTES:-$HOME/jot-notes}
+mkdir -p "$notes" || exit 1
+list=0
+case ${1-} in
+  '') set -- "$notes/$(date +%Y-%m-%d-%H%M%S).md" ;;
+  ls) shift; list=1; JOT_FIND=$*; export JOT_FIND; set -- ;;
+  last)
+    last=$(find "$notes" -name '.?*' -prune -o -type f -name '*.md' -exec stat -f '%m %N' {} + | sort -rn | head -1 | cut -d' ' -f2-)
+    [ -n "$last" ] || { echo "jot: no notes in $notes" >&2; exit 1; }
+    set -- "$last" ;;
+  idea|ideas)
+    ideas=$notes/ideas.md
+    [ -s "$ideas" ] ||
+      printf '# Ideas\n\n## Inbox\n\n## Doing now\n\n## Vibe coding\n\n## Other projects\n\n## Parked\n' > "$ideas" || exit 1
+    if [ "$1" = ideas ]; then
+      set -- "$ideas"
+    else
+      shift
+      idea=$*
+      # asking avoids the shell's own handling of ' ? * and &
+      if [ -z "$idea" ]; then printf 'idea: '; IFS= read -r idea; fi
+      [ -n "$idea" ] || exit 1
+      new=$(mktemp) || exit 1
+      # newest first, under the Inbox heading (added at the end if it was removed)
+      IDEA="- $idea ($(date +%Y-%m-%d))" awk '
+        { print }
+        !done && /^## Inbox[ \t]*$/ { print ENVIRON["IDEA"]; done = 1 }
+        END { if (!done) print "\n## Inbox\n" ENVIRON["IDEA"] }' "$ideas" > "$new" &&
+        cat "$new" > "$ideas" || { echo "jot: could not save the idea" >&2; rm -f "$new"; exit 1; }
+      rm -f "$new"
+      "$root/bin/backup" < /dev/null > /dev/null 2>&1 &
+      echo "jot: added to ideas.md"
+      exit
+    fi ;;
+  trash) list=2; set -- ;;
+  find)
+    grep -rqi --include='*.md' --exclude-dir='.*' '^[[:space:]]*find:' "$notes" || { echo "jot: no quotes left to find"; exit; }
+    list=3; set -- ;;
+  pdf) shift; JOT_NOTES=$notes exec node "$root/bin/pdf.mjs" "$@" ;;
+  folder) exec open "$notes" ;;
+  backup) "$root/bin/backup" && echo "jot: backed up" ; exit ;;
+  import) shift; JOT_NOTES=$notes exec node "$root/bin/import.mjs" "$@" ;;
+  phone) shift; exec "$root/bin/phone" "$@" ;;
+  app) shift; exec "$root/bin/app" "$@" ;;
+  help|-h|--help) sed -n '2,/^self=/s/^# //p' "$self"; exit ;;
+  *)
+    # a bare name is a note in the notes folder
+    for f do
+      shift
+      case $f in
+        /*|./*|../*|-*|*.*) ;;
+        *) if [ ! -e "$f" ]; then f=$notes/$f.md; mkdir -p "$(dirname "$f")"; fi ;;
+      esac
+      set -- "$@" "$f"
+    done ;;
+esac
+# what the phone changed since the last time goes to iCloud too
+"$root/bin/backup" < /dev/null > /dev/null 2>&1 &
+# notes that have been in the trash for 30 days
+node "$root/trash.mjs" purge < /dev/null > /dev/null 2>&1 &
+JOT_ROOT=$root exec vim \
+  --cmd 'let &runtimepath .= "," . $JOT_ROOT . "/vim"' \
+  --cmd 'let g:jot_autostart = 1 | let g:jot_notes = 1 | let g:instant_markdown_autostart = 0 | let g:jot_list = '$list \
+  -c 'set nobackup autoread | autocmd FocusGained * silent! checktime' -- "$@"

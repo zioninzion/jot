@@ -1,0 +1,236 @@
+import './glass.js';
+// Browser side of the Vim live preview.
+import { render, escHtml } from './render.js';
+import { studyInto, looseHtml } from './studyview.js';
+import { versesHtml } from './verses.js';
+import { parseQuery, fetchVerses } from './bible.js';
+
+const $ = (s) => document.querySelector(s);
+const doc = $('#doc');
+let shown = []; // signature of each rendered line
+let current = null, source = [], column = 0;
+
+function draw(lines) {
+  source = lines;
+  const next = render(lines);
+  const sigs = next.map((b) => b.cls + '|' + b.indent + '|' + b.html);
+  // only touch the lines between the unchanged top and the unchanged bottom
+  let a = 0, z = 0;
+  while (a < sigs.length && a < shown.length && sigs[a] === shown[a]) a++;
+  while (z < sigs.length - a && z < shown.length - a && sigs[sigs.length - 1 - z] === shown[shown.length - 1 - z]) z++;
+  const range = document.createRange();
+  range.setStart(doc, a);
+  range.setEnd(doc, shown.length - z);
+  const open = [...doc.children].slice(a, shown.length - z).map((el) => !!el.querySelector('.vs'));
+  range.deleteContents();
+  const frag = document.createDocumentFragment();
+  for (const b of next.slice(a, next.length - z)) {
+    const el = document.createElement('div');
+    el.className = 'ln ' + b.cls;
+    el.style.setProperty('--in', b.indent);
+    el.innerHTML = b.html;
+    frag.append(el);
+  }
+  const added = [...frag.children];
+  doc.insertBefore(frag, doc.childNodes[a] || null);
+  shown = sigs;
+  // a line that was edited keeps its verses open
+  added.forEach((el, i) => { if (open[i]) openVerses(el); });
+}
+
+/* a study session on top of the message: each question under the point that answers it */
+let study = null;
+function drawStudy() {
+  const box = $('#study'), { items = [], open = [], lost = [] } = study || {};
+  box.hidden = !(items.length || open.length || lost.length);
+  box.innerHTML = `<button type="button">${document.body.classList.contains('nostudy') ? 'Show' : 'Hide'} study</button><div class="lists">${looseHtml(study || {})}</div>`;
+  studyInto(doc, study || {});
+}
+$('#study').addEventListener('click', (e) => { if (e.target.matches('button')) { document.body.classList.toggle('nostudy'); drawStudy(); } });
+
+function fold(ranges) {
+  const count = new Map(), hidden = new Set();
+  for (const [a, b] of ranges) { count.set(a, b - a); for (let n = a + 1; n <= b; n++) hidden.add(n); }
+  [...doc.children].forEach((el, i) => {
+    el.hidden = hidden.has(i + 1);
+    const n = count.get(i + 1);
+    if (n) el.dataset.fold = `⋯ ${n} line${n === 1 ? '' : 's'}`; else delete el.dataset.fold;
+  });
+}
+
+// Source columns count Unicode characters. Use the rendered length to account
+// for hidden markup, then measure the wrapped row, excluding attached material.
+function cursorRow(el, line) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let length = 0;
+  for (let node; (node = walker.nextNode());) {
+    if (node.parentElement.closest('.vs, .st')) break;
+    nodes.push(node);
+    length += node.length;
+  }
+  const prefix = [...line].slice(0, column).join('');
+  const fraction = prefix.length / Math.max(1, line.length - 1);
+  let offset = Math.min(length - 1, Math.round(fraction * length));
+  for (const node of nodes) {
+    if (offset < node.length) {
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      return range.getBoundingClientRect();
+    }
+    offset -= node.length;
+  }
+}
+
+function follow(line) {
+  let el = doc.children[line - 1];
+  if (document.body.classList.contains('outline-only')) {
+    while (el && !el.matches('.h, .pt')) el = el.previousElementSibling;
+    el ||= doc.querySelector('.h, .pt');
+    if (el !== doc.children[line - 1]) {
+      line = [...doc.children].indexOf(el) + 1;
+      column = 0;
+    }
+  }
+  if (!el) return;
+  if (el !== current) { current?.classList.remove('cur'); el.classList.add('cur'); current = el; }
+  const r = el.getBoundingClientRect(), h = innerHeight;
+  const bottom = el.querySelector('.vs, .st')?.getBoundingClientRect().top ?? r.bottom;
+  if (bottom - r.top > h * 0.6) {
+    const row = cursorRow(el, source[line - 1]);
+    if (row) {
+      if (row.top < h * 0.12 || row.bottom > h * 0.85)
+        scrollBy({ top: row.top - h * 0.45, behavior: 'instant' });
+      return;
+    }
+  }
+  if (r.top >= h * 0.15 && bottom <= h * 0.8 && line > 1) return;
+  const top = line === 1 ? 0 : Math.max(0, scrollY + r.top - h * 0.4);
+  // glide along while moving line by line, but go straight there with gg, G or a search
+  scrollTo({ top, behavior: Math.abs(top - scrollY) > h * 0.6 ? 'instant' : 'smooth' });
+}
+
+let theme = {}, size, margin;
+function refresh() {
+  options(theme);
+  const style = getComputedStyle(doc);
+  $('#size').value = parseFloat(style.fontSize);
+  $('#margin').value = margin ?? Math.round(100 * (doc.getBoundingClientRect().left + parseFloat(style.paddingLeft)) / innerWidth);
+  $('output[for=size]').value = $('#size').value + ' px';
+  $('output[for=margin]').value = $('#margin').value + '%';
+  if (current) follow([...doc.children].indexOf(current) + 1);
+}
+$('#size').oninput = (e) => { size = e.target.valueAsNumber; refresh(); };
+$('#margin').oninput = (e) => { margin = e.target.valueAsNumber; refresh(); };
+$('#reading button').onclick = () => { size = margin = undefined; refresh(); };
+window.addEventListener('resize', refresh);
+
+function options(o) {
+  const root = document.documentElement;
+  root.removeAttribute('style'); // whatever the theme before this one set
+  root.dataset.theme = o.theme || 'dark';
+  for (const [k, v] of Object.entries(o.colors || {})) if (CSS.supports('color', v)) root.style.setProperty(k, v);
+  if (o.font) root.style.setProperty('--font', `${JSON.stringify(String(o.font))}, serif`);
+  if (size || o.size) root.style.setProperty('--size', parseFloat(size || o.size) + 'px');
+  if (o.margin) root.style.setProperty('--margin', parseFloat(o.margin) + 'px');
+  if (o.width) root.style.setProperty('--w', parseFloat(o.width) + 'ch');
+  if (margin !== undefined) {
+    root.style.setProperty('--margin', margin + 'vw');
+    root.style.setProperty('--w', '100vw');
+  }
+  if (o.spacing) root.style.setProperty('--lh', parseFloat(o.spacing));
+}
+
+const es = new EventSource('/events');
+es.onopen = () => { $('#off').hidden = true; };
+es.onerror = () => { $('#off').hidden = false; };
+es.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.opts) { theme = m.opts; refresh(); }
+  if (m.title !== undefined) document.title = m.title || 'jot';
+  if (m.lines) draw(m.lines);
+  if (m.study) study = m.study;
+  if (m.lines || m.study) drawStudy();
+  if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
+  if (m.folds) fold(m.folds);
+  if (m.line) { column = m.column ?? 0; follow(m.line); }
+  if (m.bible) toggleVerses(m.bible);
+};
+
+/* gb: every verse of a point, written out under it; gB: of all points */
+const refsOf = (el) => [...el.querySelectorAll('.cm-ref')].filter((r) => !r.closest('.st')).map((r) => parseQuery(r.dataset.ref || r.textContent)).filter(Boolean);
+async function openVerses(el) {
+  const refs = refsOf(el);
+  if (!refs.length || el.querySelector('.vs')) return;
+  const box = document.createElement('div');
+  box.className = 'vs';
+  el.insertBefore(box, el.querySelector('.st'));
+  const seen = new Set();
+  const parts = await Promise.all(refs.map((ref) => fetchVerses(ref, { translation: 'kjv' }).catch((e) => ({ error: `${ref.display}: ${e.message || e}`, verses: [] }))));
+  box.innerHTML = parts.map((r) => (r.error ? `<p class="v-err">${escHtml(r.error)}</p>` : '') + r.verses.filter((v) => !seen.has(v.ref) && seen.add(v.ref))
+    .map((v) => `<p><b>${escHtml(v.ref)}${r.version === 'RcV' ? '' : ' ' + escHtml(r.version)}</b> ${escHtml(v.text).replace(/ \/ /g, '<br>')}</p>`).join('')).join('');
+}
+async function toggleVerses(line) {
+  hide();
+  if (line === 'all') {
+    const open = doc.querySelectorAll('.vs');
+    if (open.length) open.forEach((v) => v.remove()); else await Promise.all([...doc.children].map(openVerses));
+    if (current) follow([...doc.children].indexOf(current) + 1);
+    return;
+  }
+  // from a note under a point, the point
+  let el = doc.children[line - 1];
+  while (el && !refsOf(el).length && !el.querySelector('.vs') && !/cm-ol1\d/.test(el.className + el.innerHTML)) el = el.previousElementSibling;
+  if (!el) return;
+  const box = el.querySelector('.vs');
+  if (box) { box.remove(); return; }
+  await openVerses(el);
+  const r = el.getBoundingClientRect();
+  const room = r.top - innerHeight * 0.17; // not so high that follow() brings it back down
+  if (r.bottom > innerHeight - 20 && room > 0) scrollBy({ top: Math.min(r.bottom - innerHeight + 40, room), behavior: 'smooth' });
+}
+
+/* verses: hover or click a reference */
+const pop = $('#pop');
+let want = null, timer;
+async function showVerses(el) {
+  const ref = parseQuery(el.dataset.ref || el.textContent);
+  if (!ref) return;
+  want = el;
+  const head = `<div class="v-head">${escHtml(ref.display)}</div>`;
+  const place = (html) => {
+    if (want !== el) return;
+    pop.innerHTML = `<div class="v-body">${html}</div>`;
+    pop.hidden = false;
+    const r = el.getBoundingClientRect(), w = Math.min(560, innerWidth - 24);
+    pop.style.width = w + 'px';
+    pop.style.left = Math.max(12, Math.min(r.left, innerWidth - w - 12)) + 'px';
+    const below = r.bottom + 260 < innerHeight;
+    pop.style.top = below ? r.bottom + 8 + 'px' : '';
+    pop.style.bottom = below ? '' : innerHeight - r.top + 8 + 'px';
+  };
+  place(head + '<div class="v-load">loading…</div>');
+  try {
+    const v = await fetchVerses(ref, { translation: 'kjv' });
+    place(versesHtml(ref, v));
+  } catch (e) {
+    place(head + `<div class="v-err">${escHtml(e.message || String(e))}</div>`);
+  }
+}
+function hide() { want = null; pop.hidden = true; }
+document.addEventListener('mouseover', (e) => {
+  clearTimeout(timer);
+  const el = e.target.closest?.('.cm-ref');
+  if (el) { if (el !== want) timer = setTimeout(showVerses, 200, el); }
+  else if (want && !e.target.closest?.('#pop')) timer = setTimeout(hide, 250);
+});
+document.addEventListener('click', (e) => { const el = e.target.closest('.cm-ref'); if (el) showVerses(el); else if (!e.target.closest('#pop')) hide(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('#reading')) $('#reading').open = false;
+});
+$('#reading').addEventListener('toggle', () => {
+  $('#reading summary').textContent = $('#reading').open ? 'Reading settings' : 'Aa';
+});

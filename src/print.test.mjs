@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { article, toPrint } from '../print.mjs';
+import { noteRefs, rangesOf, setLoader } from './bible.js';
+import { groupVolumes, readFind } from '../volumes.mjs';
+import { render } from './render.js';
+
+setLoader(async (path) => ({ ok: path === 'rcv.txt', text: async () => '', json: async () => ({}) }));
+const NOTE = `# God in Romans
+Message Two (© 2026 Someone)
+Speaker: Sam Carter
+Scripture Reading: Rom. 1:1
+
+I. Romans reveals¹ God:
+Note 1: mine
+Find: wrath / lee
+    A. Seen—1:19-20.
+    > a quote`.split('\n');
+
+test('the printed page: heading, points, notes, nothing still to be found', async () => {
+  const html = await article(NOTE, 'x');
+  assert.match(html, /<header><p>Message Two<\/p><h1>God in Romans<\/h1><p>Scripture Reading: Rom\.\u00a01:1<\/p><p class="meta">Speaker: Sam Carter/);
+  assert.match(html, /<p class="pt main" style="--in:40pt"><span class="mk">I\.<\/span>/);
+  assert.match(html, /mine/); assert.match(html, /a quote/); assert.match(html, /© 2026 Someone<\/p><\/article>$/);
+  assert.doesNotMatch(html, /wrath|cm-ref/);
+  const bare = await article(NOTE, 'x', { notes: false });
+  assert.doesNotMatch(bare, /mine|a quote|Sam Carter|<sup>/);
+});
+
+test('verses written out: not "cf.", not the one a point quotes, whole ranges before a colon', () => {
+  const of = (l) => toPrint(l, noteRefs([l])[0]).map((x) => x.range.join('-'));
+  assert.deepEqual(of('A. God blessed us—Eph. 1:3-6:'), ['1003-1006']);
+  assert.deepEqual(of('B. “The wrath of God”—Rom. 1:18; 2:2-3, 16; cf. John 3:16; Acts 1:1.'), ['2002-2003', '2016-2016']);
+  assert.deepEqual(rangesOf(noteRefs(['see 2 John 9: so'])[0][0]), [[1009, 1009]]);
+});
+
+test('Find: lines', () => {
+  const list = groupVolumes([{ title: 'Basis, The (Witness Lee)', sec_name: 'a', source_root: 'WL58-01-02' }, { title: 'Life-Study of Romans', sec_name: 'b', source_root: 'LSROM' }]);
+  const f = (t) => { const r = readFind(list, t); return [r.q, r.who, r.picked.map((v) => v.name).join('+')]; };
+  assert.deepEqual(f('either/or love'), ['either/or love', '', '']);
+  assert.deepEqual(f('love / lee, romans'), ['love', 'lee', 'Life-Study of Romans']);
+  assert.deepEqual(f('love / lee; CWWL, 1958, vol. 1'), ['love', 'lee', 'CWWL, 1958, vol. 1']);
+  assert.throws(() => f('love / zzz'), /no volume/);
+  assert.equal(render(['Find: Eph. 1:3 & love'])[0].cls, 'find');
+});
+
+test('a left-margin note affects one paragraph and hides its marker in exports', async () => {
+  const lines = ['I. Main', 'A. Point', 'Before', '  < At the margin', 'After'];
+  const blocks = render(lines);
+  assert.deepEqual(blocks.slice(2).map(b => b.indent), [2, 0, 2]);
+  assert.equal(blocks[3].html, 'At the margin');
+  assert.match(await article(lines, 'Title'), /class="note top"[^>]*>At the margin<\/p>/);
+  const { plain } = await import('../share.mjs');
+  assert.match(plain(lines), /\nAt the margin\n   After/);
+  assert.equal(render(['```', '< literal', '```'])[1].html, '&lt; literal');
+});

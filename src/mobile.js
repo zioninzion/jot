@@ -1,0 +1,130 @@
+// Touch and keyboard helpers for the phone. Keep gestures off text selections and controls.
+import { render, escHtml } from './render.js';
+import { BOOK_ABBR } from './bible.js';
+
+export function gestures(el, { hold, swipe, double }) {
+  let start, timer, last, suppress = 0;
+  function cancel() { clearTimeout(timer); start = null; }
+  el.addEventListener('pointerdown', e => {
+    cancel();
+    if (!e.isPrimary || e.button !== 0 || e.target.closest('a,button,input')) return;
+    start = { x: e.clientX, y: e.clientY, target: e.target };
+    if (hold) timer = setTimeout(() => {
+      if (start && hold(start.target)) { suppress = Date.now() + 650; cancel(); }
+    }, 510);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!start) return;
+    if (Math.abs(e.clientY - start.y) > 16) cancel();
+    else if (Math.abs(e.clientX - start.x) > 10) clearTimeout(timer);
+  });
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('pointerup', e => {
+    const origin = start;
+    cancel();
+    if (!origin || Math.abs(e.clientY - origin.y) > 20) return;
+    const dx = e.clientX - origin.x;
+    if (Math.abs(dx) > 65 && swipe?.(origin, dx)) { suppress = Date.now() + 500; return; }
+    if (!double || Math.abs(dx) > 12) return;
+    if (last && Date.now() - last.time < 350 && Math.hypot(last.x - origin.x, last.y - origin.y) < 24) {
+      if (double(origin)) suppress = Date.now() + 500;
+      last = null;
+    } else last = { ...origin, time: Date.now() };
+  });
+  el.addEventListener('click', e => {
+    if (Date.now() < suppress) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  el.addEventListener('contextmenu', e => {
+    if (e.target.closest('.row,.ln') && !window.getSelection().toString()) e.preventDefault();
+  });
+}
+
+export function lineEnd(text, n) {
+  return text.split('\n', n).join('\n').length;
+}
+
+// Mirror the textarea's actual line wrapping, including long paragraphs.
+export function followCaret(box) {
+  if (!box.clientWidth || box.selectionStart !== box.selectionEnd) return;
+  const mirror = document.createElement('div'), style = getComputedStyle(box);
+  for (const key of ['font', 'lineHeight', 'padding', 'letterSpacing', 'whiteSpace', 'wordBreak', 'overflowWrap', 'tabSize'])
+    mirror.style[key] = style[key];
+  Object.assign(mirror.style, { position: 'fixed', visibility: 'hidden', width: box.clientWidth + 'px', top: '0' });
+  const caret = document.createElement('span');
+  caret.textContent = '\u200b';
+  mirror.append(box.value.slice(0, box.selectionStart), caret, box.value.slice(box.selectionStart).split('\n', 1)[0]);
+  document.body.append(mirror);
+  const y = caret.offsetTop, line = parseFloat(style.lineHeight);
+  mirror.remove();
+  if (y < box.scrollTop + 4 || y + line > box.scrollTop + box.clientHeight - 10)
+    box.scrollTop = Math.max(0, y - box.clientHeight * .48);
+}
+
+export function previewAt(el, text, at) {
+  const lines = text.split('\n'), i = text.slice(0, at).split('\n').length - 1;
+  const blocks = render(lines.slice(0, i + 2));
+  el.innerHTML = blocks.slice(Math.max(0, i - 2)).map((b, j) =>
+    `<div class="ln ${b.cls}${j === Math.min(i, 2) ? ' cur' : ''}" style="--in:${b.indent}">${b.html}</div>`).join('');
+  const row = el.querySelector('.cur'), fraction = 1 - (lineEnd(text, i + 1) - at) / Math.max(1, lines[i].length);
+  el.scrollTop = row.offsetTop + row.offsetHeight * fraction - el.clientHeight * .55;
+}
+
+export function quoteMatches(rows, query, limit = 60) {
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const filter = words.length > 1 && ({ lee: /witness lee|cwwl|life-study/i, nee: /watchman nee|cwwn/i, ls: /life-study/i })[words[0]];
+  if (filter instanceof RegExp) words.shift();
+  const out = [];
+  for (const { cite, paras } of rows) {
+    if (filter instanceof RegExp && !filter.test(cite)) continue;
+    const text = paras.join(' '), all = (text + ' ' + cite).toLowerCase();
+    if (!words.every(w => all.includes(w))) continue;
+    out.push({ label: text, more: cite, value: [...paras, '— ' + cite] });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// Stream cached books one at a time. No need to keep all the footnotes in memory.
+export async function offlineFootnotes(q, limit, current) {
+  const out = [];
+  if (!('caches' in window) || limit <= 0) return out;
+  for (const [i, book] of BOOK_ABBR.entries()) {
+    if (!current()) break;
+    const response = await caches.match('/notes/' + i + '.json');
+    if (!response) continue;
+    const rows = Object.entries(await response.json()).flatMap(([cv, notes]) =>
+      notes.map(([mark, , paras]) => ({ cite: 'Witness Lee, ' + book + ' ' + cv + ', note ' + mark, paras })));
+    out.push(...quoteMatches(rows, q, limit - out.length));
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function mobileTour({ sheet, close, save, step = 0 }) {
+  const lessons = [
+    ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Hold a note to pin, rename or move it. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
+    ['Read an outline', 'Tap a marker to fold one point. Tap the list icon to jump to a heading, search the note, show only the outline, expand all verses or enter focus mode.', 'I.  Faith', 'I.  Faith   ⋯ 3 lines'],
+    ['Make it comfortable', 'Tap Aa in a note for size, spacing, margins and optional vibration. Your phone remembers where you stopped reading.', 'Aa', 'Text size   •   Margins   •   Line spacing'],
+    ['Edit in place', 'Double-tap the paragraph below. In your note, swipe right on a point to nest it or left to promote it. Swipe right from the edge to go back.', 'A. Hearing', 'Editing   A. Hearing│', 2],
+    ['Write a point', 'Enter continues an outline. Another Enter clears the marker for notes. Use the toolbar arrows to change levels. Tap the eye for a live preview and the checkmark to finish.', 'Next', 'I. Faith\nII. │'],
+    ['Look up a verse', 'Tap a reference to read. Hold to copy, insert, highlight or find related notes. In the editor choose Verse and enter a reference or phrase. Tick several results before inserting.', 'Verse', 'in the beginning   →   Gen. 1:1'],
+    ['Choose your tools', 'Tap ••• above the keyboard to insert a quote, speaker, date or hymn. Select words in the editor and use Highlight. Customize which keys stay visible.', '•••', 'Highlight   •   Quote   •   Customize toolbar'],
+    ['Study and share', 'Use + Question or + Study note to link an idea to a point. The note menu ••• has version history and export. Tap the sync status at home to retry when your Mac is available.', '+ Question', 'Question   →   Choose a point   →   Save'],
+    ['Use a keyboard', 'Reading shortcuts include gO for outline, gB for verses, zM and zR for folds, / to find, and i to edit. While typing, Tab changes levels, Ctrl-J starts a point, Ctrl-L inserts a verse, Ctrl-F adds a note and Esc finishes.', 'gO', 'Outline only'],
+  ];
+  const [title, text, key, result, taps = 1] = lessons[step];
+  const form = sheet(title, `<div class="fields tour"><small>Practice · ${step + 1} / ${lessons.length}</small><p>${escHtml(text)}</p>
+    <button type="button" class="demo">${escHtml(key)}</button><p role="status">Try it here. Your notes won’t change.</p></div>
+    <div class="buttons"><button type="button" data-close>Exit</button><button type="button" data-prev ${step ? '' : 'disabled'}>Back</button><button class="main">${step + 1 === lessons.length ? 'Finish' : 'Next'}</button></div>`, () => {
+      if (step + 1 === lessons.length) { save(0); close(); }
+      else show(step + 1);
+      return false;
+    });
+  function show(i) { save(i); mobileTour({ sheet, close, save, step: i }); }
+  form.querySelector('[data-prev]').onclick = () => show(step - 1);
+  let last = 0;
+  form.querySelector('.demo').onclick = () => {
+    form.querySelector('[role=status]').textContent = taps === 1 || Date.now() - last < 500 ? result : 'Tap twice quickly';
+    last = Date.now();
+  };
+}

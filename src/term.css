@@ -1,0 +1,9 @@
+html, body { margin: 0; height: 100%; overflow: hidden; }
+#term { position: absolute; inset: 9px 10px 6px; }
+.xterm .xterm-viewport { scrollbar-width: none; }
+/* A quiet edge between the glass preview and the monospaced writing surface. */
+body::before {
+  content: ''; position: absolute; inset: 0 0 auto; height: 9px;
+  background: linear-gradient(to bottom, #ffffff0d, transparent);
+  box-shadow: inset 0 1px #ffffff1a; pointer-events: none;
+}

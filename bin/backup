@@ -1,0 +1,31 @@
+#!/bin/sh
+# Backs up the notes: a version history (git, inside the notes folder) and a one-way copy in
+# iCloud Drive. The Vim plugin runs it when you quit and every few minutes while you type.
+notes=${JOT_NOTES:-$HOME/jot-notes}
+quotes=${JOT_QUOTES:-$HOME/jot-quotes}
+drive="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+copy=${JOT_BACKUP-$drive/jot}
+cd "$notes" || exit 1
+
+# one at a time; a lock left by a crash expires
+lock=.git/jot-backup
+[ -d .git ] || git init -q . || exit 1
+find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null
+mkdir "$lock" 2>/dev/null || exit 0
+trap 'rmdir "$lock"' EXIT
+
+printf '%s\n' '.*.sw?' '*~' .DS_Store .trash .stfolder '.syncthing.*' > .git/info/exclude
+git add -A &&
+  { git diff --cached --quiet || git -c user.name=jot -c user.email=jot@localhost commit -q --no-verify --no-gpg-sign -m "$(date '+%Y-%m-%d %H:%M')"; } || exit 1
+
+[ "$1" = history ] && exit 0
+
+# the copy: skipped when it is turned off (JOT_BACKUP=) or there is no iCloud Drive
+[ -n "$copy" ] || exit 0
+[ -d "$(dirname "$copy")" ] || exit 0
+# never mirror an empty folder over a good copy
+[ -n "$(git ls-files -- '*.md' | head -1)" ] || exit 0
+mkdir -p "$copy/notes" &&
+  rsync -a --delete --exclude .git --exclude .trash --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/" &&
+  git bundle create -q "$copy/history.bundle.new" --all && mv -f "$copy/history.bundle.new" "$copy/history.bundle"
+if [ -d "$quotes" ]; then rsync -a "$quotes/" "$copy/quotes/"; fi

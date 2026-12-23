@@ -1,0 +1,62 @@
+/* Vim live preview (live.html); colours and outline styles come from style.css */
+html:has(body.live), body.live { height: auto; overflow: visible; }
+.live { --side: min(var(--margin, 28px), 40vw); }
+#reading { position: fixed; z-index: 10; top: 8px; right: 8px; background: var(--panel); border-radius: 8px; padding: 5px 10px; }
+#reading summary { cursor: pointer; list-style: none; text-align: right; }
+#reading label { display: grid; gap: 4px; margin: 10px 0; }
+#reading input { accent-color: var(--accent); }
+#reading button { cursor: pointer; color: var(--ref); background: none; border: none; padding: 4px 0; }
+#doc, #study { max-width: calc(var(--w) + 2 * var(--side)); margin: 0 auto; padding-inline: var(--side); }
+#doc { padding-block: 14vh 60vh; font-family: var(--font); font-size: var(--size); line-height: var(--lh); overflow-wrap: anywhere; }
+.ln { position: relative; padding-left: calc(var(--in) * 1.9rem); min-height: calc(var(--lh) * 1em); }
+.ln.blank { min-height: .7em; }
+.ln.fence { min-height: 0; height: .4em; }
+.ln.cur::before { content: ''; position: absolute; left: -16px; top: .2em; bottom: .2em; width: 2px; background: var(--accent); }
+.mk { display: inline-block; min-width: 1.9rem; margin-left: -1.9rem; padding-right: .4rem; }
+.ln.note { color: var(--note, color-mix(in srgb, var(--fg) 82%, var(--dim))); }
+/* only custom themes set these */
+.live :is(.cm-ol1, .cm-ol2, .cm-ol3, .cm-ol4, .cm-ol5, .cm-ol6) { color: var(--title, var(--fg)); }
+.live .cm-ol10 { color: var(--main, var(--accent)); }
+.live :is(.cm-ol11, .cm-ol12, .cm-ol13, .cm-ol14, .cm-ol15, .cm-ol16) { color: var(--point, var(--fg)); }
+.ln.speaker { color: var(--speaker, var(--fg)); }
+.ln.fn { font-size: .92em; }
+.ln.fn .mk { text-align: right; }
+.live sup { font-size: .68em; line-height: 0; color: var(--accent); padding-left: .08em; }
+.ln.speaker, .ln.q { font-weight: 600; }
+.ln.li .mk { color: var(--dim); }
+.ln.find { color: var(--dim); font-size: .85em; }
+.ln.find .mk { text-align: right; }
+.ln.quote { color: var(--quote); font-style: italic; }
+.ln.code { font: .85em/1.5 var(--mono); white-space: pre-wrap; background: var(--panel); }
+.ln.rule { min-height: 1.6em; }
+.ln.rule::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--faint); }
+.live code { font: .85em var(--mono); background: var(--panel); padding: .1em .3em; border-radius: 4px; }
+.live a { color: var(--ref); }
+#off { position: fixed; right: 14px; bottom: 10px; font: 12px var(--mono); color: var(--dim); }
+#off[hidden] { display: none; }
+.ln[hidden] { display: none; }
+.ln[data-fold]::after { content: attr(data-fold); margin-left: 10px; white-space: nowrap; color: var(--dim); font: .7em var(--ui); background: var(--faint); border-radius: 4px; padding: 1px 6px; }
+
+/* gb: the verses of a point */
+.vs { margin: 4px 0 8px; padding-left: .8rem; border-left: 2px solid var(--faint); font-size: calc(var(--size) * .88); line-height: 1.5; font-weight: 400; font-style: normal; color: var(--quote); }
+.vs p { margin: .3em 0; }
+.vs b { margin-right: 4px; font: 600 .78em var(--ui); color: var(--ref); }
+.ln[data-fold] .vs { display: none; }
+
+/* study sessions */
+.st { margin: 2px 0 4px calc(var(--shift) * 1.9rem); padding-left: .8rem; border-left: 2px solid var(--study); font-size: calc(var(--size) * .93); font-weight: 400; font-style: normal; color: var(--study-fg); }
+.st b, #study b { font: 600 .8em var(--ui); color: var(--study); }
+.st .a, #study .a { opacity: .82; }
+.ln[data-fold] .st, .nostudy .st, .nostudy #study .lists { display: none; }
+#study { margin: 5vh auto -9vh; font-family: var(--font); font-size: var(--size); line-height: var(--lh); color: var(--study-fg); }
+#study .lists { font-size: .9em; }
+#study h6 { margin: 8px 0 2px; font: 600 .85em var(--ui); color: var(--study); }
+#study i { color: var(--dim); }
+#study .a { padding-left: 1.4rem; }
+#study button { font: 12px var(--ui); color: var(--dim); background: none; border: 1px solid var(--faint); border-radius: 5px; padding: 2px 8px; cursor: pointer; }
+
+/* Keep Vim's fold state intact while showing every outline level. */
+.outline-only #doc .ln:is(.h, .pt) { display: block; }
+.outline-only #doc .ln:not(.h, .pt), .outline-only #study,
+.outline-only .st, .outline-only .vs, .outline-only .ln[data-fold]::after { display: none; }
+.live mark, .live .marked { background: #f6da78; color: #342705; border-radius: 2px; }

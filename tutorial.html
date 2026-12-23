@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Jot Tutorial</title>
+<link rel="stylesheet" href="./src/tutorial.css">
+<link rel="stylesheet" href="/src/glass.css">
+</head>
+<body class="tutorial">
+<aside>
+  <header><strong>jot</strong> Tutorial</header>
+  <label id="count" for="progress"></label>
+  <progress id="progress"></progress>
+  <input id="search" placeholder="Search lessons" type="search" aria-label="Find a shortcut or topic">
+  <nav aria-label="Lessons"></nav>
+  <button id="exit">Return to Jot ↗</button>
+</aside>
+<main>
+  <article>
+    <div id="number" class="label"></div>
+    <h1></h1>
+    <p id="intro"></p>
+    <section aria-label="Practice">
+      <div class="bar"><span class="label">Practice · Simulation</span><button id="reset">↺ Replay</button></div>
+      <pre></pre>
+      <div id="practice" tabindex="0" role="group" aria-label="Shortcut practice">
+        <div id="task" aria-live="polite"></div>
+        <div id="keys"></div>
+        <div id="hint" role="status"></div>
+      </div>
+    </section>
+    <h2>Shortcut guide</h2>
+    <dl></dl>
+  </article>
+  <footer><button id="back">← Previous</button><button id="next"></button></footer>
+</main>
+<script type="module" src="./src/tutorial.js"></script>
+</body>
+</html>

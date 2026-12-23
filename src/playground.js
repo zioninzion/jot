@@ -759,7 +759,7 @@ function themeValue() {
 function help() {
   page(isStudy(cur) ? 'Study keys' : 'jot keys', (isStudy(cur)
     ? [['go', 'to the outline and back'], ['ga', 'where it is answered'], ['gA', 'a study note on a point'], ['gd', 'a new session'], ['Ctrl-J', 'next question'], ['gy', 'share']]
-    : [['gd · gs · gh · gR', 'date, speaker, hymns, scripture reading'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
+    : [['gd · gs · gh · gR', 'date, speaker, hymns, scripture reading'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['gC', 'the outline beside the preview'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
     .map(([k, t]) => `<div><code>${k}</code> ${t}</div>`).join(''));
 }
 function quit() {
@@ -805,6 +805,8 @@ function setup() {
     Vim.defineAction('jot' + keys, (_, args) => jump(way, args?.repeat || 1));
     Vim.mapCommand(keys, 'action', 'jot' + keys, {}, { context: 'normal' });
   }
+  const contents = () => page('Outline', parseOutline(view.state.doc).items.map((i) => `<div style="padding-left:${i.depth * 16}px">${i.rank > 6 ? escHtml(i.marker) + ' ' : ''}${escHtml(i.text)}</div>`).join('') || 'No points yet');
+  action('gC', contents); ex('Outline', 'Outline', contents);
   action('zn', () => foldNotes(view, false, isStudy(cur) && BLOCK)); action('zN', () => foldNotes(view, true, isStudy(cur) && BLOCK));
   action('zM', () => foldPoints(view)); action('zR', () => unfoldAll(view));
 }

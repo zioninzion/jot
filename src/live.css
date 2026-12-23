@@ -61,3 +61,23 @@ html:has(body.live), body.live { height: auto; overflow: visible; }
 .outline-only #doc .ln:not(.h, .pt, .sr), .outline-only #study,
 .outline-only .st, .outline-only .vs, .outline-only .ln[data-fold]::after { display: none; }
 .live mark, .live .marked { background: #f6da78; color: #342705; border-radius: 2px; }
+
+/* the outline beside the note */
+#toc { position: fixed; z-index: 5; left: 0; top: 0; bottom: 0; width: var(--toc); display: flex; flex-direction: column; box-sizing: border-box; padding: 12px 0 0; border-right: 1px solid var(--faint); background: color-mix(in srgb, var(--panel) 55%, var(--bg)); font: 13px/1.4 var(--ui); }
+#toc[hidden] { display: none; }
+body.live { --toc: clamp(150px, 24vw, 300px); }
+body.live.toc { padding-left: var(--toc); }
+#toc header { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 8px 18px; color: var(--dim); font-weight: 600; font-size: 12px; }
+#toc button { font: inherit; color: var(--fg); background: none; border: 0; cursor: pointer; }
+#toc header button { width: 26px; height: 26px; border-radius: 50%; color: var(--dim); font-size: 17px; line-height: 1; }
+#toc ol { list-style: none; margin: 0; padding: 0 8px 40px; overflow-y: auto; flex: 1; position: relative; }
+#toc li button { display: flex; gap: 6px; width: 100%; text-align: left; padding: 4px 10px 4px calc(10px + var(--in) * 14px); border-radius: 8px; }
+#toc li i { font-style: normal; color: var(--dim); flex: none; }
+#toc li i:empty { display: none; }
+#toc li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#toc .h { font-weight: 600; }
+#toc .cm-ol10 { font-weight: 550; }
+#toc button:hover { background: var(--faint); }
+#toc li .on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+#toc li .on i { color: var(--accent); }
+#toc .none { padding: 4px 10px; color: var(--dim); }

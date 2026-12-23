@@ -66,7 +66,7 @@ function! s:Start() abort
   let s:job = job_start(['node', s:server, string(empty($JOT_WINDOW) ? get(g:, 'jot_port', 4748) : str2nr($JOT_WINDOW))], {
         \ 'in_mode': 'raw', 'out_mode': 'nl', 'err_mode': 'nl', 'noblock': 1,
         \ 'out_cb': function('s:OnUrl'), 'err_cb': function('s:OnErr')})
-  call s:Send({'opts': s:ThemeOpts(s:Theme())})
+  call s:Send({'opts': s:ThemeOpts(s:Theme()), 'toc': s:Sidebar()})
   call s:Queue()
 endfunction
 
@@ -94,6 +94,10 @@ function! s:OnUrl(ch, url) abort
       endif
     elseif has_key(l:res, 'words')
       call s:OpenWords(l:res.words)
+    elseif has_key(l:res, 'goto')
+      call s:GoLine(l:res.goto)
+    elseif has_key(l:res, 'toc')
+      call s:ToggleSidebar()
     elseif has_key(l:res, 'reading')
       call s:TidyReading(l:res.reading)
     elseif has_key(l:res, 'hymns')
@@ -520,6 +524,7 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gy <Cmd>call <SID>Share()<CR>
   nnoremap <buffer> <silent> gb <Cmd>call <SID>Verses(0)<CR>
   nnoremap <buffer> <silent> gO <Cmd>call <SID>OutlineOnly()<CR>
+  nnoremap <buffer> <silent> gC <Cmd>call <SID>ToggleSidebar()<CR>
   nnoremap <buffer> <silent> gB <Cmd>call <SID>Verses(1)<CR>
   nnoremap <buffer> <silent> gr <Cmd>call <SID>NotesHere()<CR>
   nnoremap <buffer> <silent> gl <Cmd>call <SID>Notes('')<CR>
@@ -557,6 +562,51 @@ function! s:Jump(way) abort
     call cursor(l:to, 1)
     normal! ^
   endif
+endfunction
+
+" gC: the outline beside the note in the preview. Kept in the notes folder, like the theme
+function! s:Sidebar() abort
+  return filereadable(s:NotesDir() . '/.outline') && get(readfile(s:NotesDir() . '/.outline', '', 1), 0, '') ==# '1'
+endfunction
+
+function! s:ToggleSidebar() abort
+  let l:on = !s:Sidebar()
+  if !s:Running()
+    call s:Warn('run :JotPreview first')
+    return
+  endif
+  call mkdir(s:NotesDir(), 'p')
+  call writefile([l:on], s:NotesDir() . '/.outline')
+  call s:Send({'toc': l:on})
+endfunction
+
+" A point was clicked there. The preview shows the message note, also from its study note
+function! s:GoLine(line) abort
+  if mode() !~# '^[ni]' || getcmdwintype() !=# ''
+    return
+  endif
+  let l:path = expand('%:p')
+  let l:note = s:MessageOf(l:path)
+  if l:note !=# l:path && s:Exists(l:note)
+    let l:win = s:Buf(l:note) ? bufwinid(s:Buf(l:note)) : -1
+    if l:win < 0
+      call s:Warn('go opens the message note; then a click goes to the point')
+      return
+    endif
+    call win_gotoid(l:win)
+  elseif !s:Wanted()
+    return
+  endif
+  if mode() ==# 'n'
+    normal! m'
+  endif
+  call cursor(a:line, 1)
+  call cursor(0, indent('.') + 1)
+  if foldclosed('.') > 0 && foldclosed('.') < line('.')
+    normal! zv
+  endif
+  call s:Queue()
+  redraw
 endfunction
 
 function! s:OutlineOnly() abort
@@ -2739,7 +2789,7 @@ let s:help = [
       \ '  gR       scripture reading: eph 1:3-6; rom 8:29',
       \ '  gn       note on this word (¹); from the note, back to the word',
       \ '  K        verses and footnotes; on a Hymn: line, the words',
-      \ '  gO       toggle outline only in the preview',
+      \ '  gO       toggle outline only in the preview   gC  outline beside it',
       \ '  gb       show or hide this point''s verses in the preview   gB  all',
       \ '  Q        find a quote: words, or nee / lee / ls + words',
       \ '  gQ       insert the copied quote         gf  quotes to find later',
@@ -3139,6 +3189,7 @@ endfunction
 
 command! -nargs=* -complete=customlist,JotSpeakers Speaker call s:Speaker(<q-args>)
 command! -nargs=* Hymn call s:Hymn(<q-args>)
+command! Outline call s:ToggleSidebar()
 command! -nargs=* Reading call s:Reading(<q-args>)
 command! -nargs=* Quote call s:Quote(<q-args>)
 command! -nargs=* -complete=customlist,JotSources QuoteAdd call s:QuoteAdd(<q-args>)

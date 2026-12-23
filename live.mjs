@@ -31,6 +31,13 @@ const server = createServer(async (req, res) => {
     req.on('close', () => clients.delete(res));
     return;
   }
+  // the outline beside the note: a click moves Vim's cursor. The extra header keeps other web pages from asking
+  if (path === '/goto' || path === '/toc') {
+    if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
+    const line = Number(new URL(req.url, 'http://x').searchParams.get('line'));
+    if (path === '/toc') console.log('{"toc":1}'); else if (Number.isInteger(line) && line > 0) console.log(JSON.stringify({ goto: line }));
+    res.writeHead(204); return res.end();
+  }
   if (path === '/ministry') { // ministrybooks.org only takes searches as a form post
     const p = new URL(req.url, 'http://x').searchParams, list = await loadVolumes().catch(() => []);
     const picked = (p.get('v') || '').split(',').filter(Boolean).map((i) => list[i]).filter(Boolean);

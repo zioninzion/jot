@@ -148,6 +148,7 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     window.collectionBehavior.insert(.fullScreenPrimary)
     super.init(window: window)
     config.userContentController.add(Weak(self), name: "jot")
+    preview.configuration.userContentController.add(Weak(self), name: "preview")
     window.title = "jot"; window.delegate = self; window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 500, height: 300); window.tabbingIdentifier = "jot"
     window.center(); window.setFrameAutosaveName("jot")
@@ -179,13 +180,14 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     row.spacing = 0
     row.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
     let items: [(String, String, Selector)] = [
+      ("sidebar.left", "Outline (⇧⌘O)", #selector(toggleOutline)),
       ("folder", "Browse Notes (⌘O)", #selector(App.listNotes)),
       ("square.and.pencil", "New Note (⌘N)", #selector(App.newNote)),
       ("textformat.size", "Reading Settings", #selector(readingSettings))
     ]
     for (symbol, label, action) in items {
       let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
-      let button = NSButton(image: image, target: action == #selector(readingSettings) ? self : NSApp.delegate, action: action)
+      let button = NSButton(image: image, target: action == #selector(readingSettings) || action == #selector(toggleOutline) ? self : NSApp.delegate, action: action)
       button.isBordered = false
       button.imagePosition = .imageOnly
       button.toolTip = label
@@ -199,9 +201,13 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     NSLayoutConstraint.activate([
       glass.topAnchor.constraint(equalTo: preview.topAnchor, constant: 12),
       glass.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -16),
-      glass.widthAnchor.constraint(equalToConstant: 124),
+      glass.widthAnchor.constraint(equalToConstant: 162),
       glass.heightAnchor.constraint(equalToConstant: 42)
     ])
+  }
+  @objc func toggleOutline(_ sender: Any?) {
+    if preview.isHidden { togglePreview(sender) }
+    preview.evaluateJavaScript("window.toggleOutline?.()")
   }
   @objc private func readingSettings(_ sender: Any?) {
     preview.evaluateJavaScript("document.querySelector('#reading summary')?.click()")
@@ -234,6 +240,8 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
 
   // messages from the terminal page
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    // a point was clicked in the outline: the keys go on to Vim
+    if m.name == "preview" { window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()"); return }
     guard let d = m.body as? [String: Any] else { return }
     if let c = d["cell"] as? Double, c > 4 { cell = c; layout() }
     if let r = d["room"] as? String { return room(r) }
@@ -501,7 +509,7 @@ final class App: NSObject, NSApplicationDelegate {
     _ = add("File", [("New Note", #selector(newNote), "n"), ("Notes…", #selector(listNotes), "o"), nil, ("Close", #selector(NSWindow.performClose(_:)), "w")])
     _ = add("Edit", [("Copy", #selector(JotWindow.copyText), "c"), ("Paste", #selector(JotWindow.pasteText), "v")])
     _ = add("View", [("Bigger", #selector(JotWindow.bigger), "+"), ("Smaller", #selector(JotWindow.smaller), "-"), ("Normal Size", #selector(JotWindow.normal), "0"), nil,
-                     ("Show or Hide Preview", #selector(JotWindow.togglePreview), "\\"), ("Full Screen", #selector(JotWindow.fullScreen), "\r")])
+                     ("Show or Hide Outline", #selector(JotWindow.toggleOutline), "O"), ("Show or Hide Preview", #selector(JotWindow.togglePreview), "\\"), ("Full Screen", #selector(JotWindow.fullScreen), "\r")])
     NSApp.windowsMenu = add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
     NSApp.helpMenu = add("Help", [("Jot Tutorial", #selector(showTutorial), "")])
     return bar

@@ -180,6 +180,8 @@ While typing an ordinary note under an outline point, press `Ctrl-D` to move jus
 
 Press `gO` (capital O) to show only the outline in the preview, including nested points. Press it again to restore notes, verses and folds.
 
+Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.
+
 Collapse with Vim's fold keys, and the preview follows: `za` toggles the point under the cursor, `zM` collapses all, `zR` expands all. `zn` folds only the notes under this point and `zN` all notes, so every point stays in view; the date, speaker and hymns fold under the title. Meanwhile `j` and `k` go from point to point, over blank lines. Press it again to open them.
 
 Click **Aa** in the preview to adjust text size and side margins for this session. For saved settings, use `:theme` to edit a custom theme’s `size` and `margin` in pixels. The theme’s `width` can add more space on wide screens. The preview displays curly quotes and apostrophes and turns `--` into an em dash while keeping the note source unchanged.

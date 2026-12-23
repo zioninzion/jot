@@ -83,6 +83,47 @@ function cursorRow(el, line) {
   }
 }
 
+/* the outline beside the note: headings and points. Vim says whether it is shown, and moves when one is clicked */
+let entries = [];
+function drawToc() {
+  const nav = $('#toc');
+  if (nav.hidden) return;
+  entries = [...doc.children].flatMap((el, i) => (el.matches('.h, .pt:not(.li), .q') ? [{ el, line: i + 1 }] : []));
+  const top = Math.min(...entries.map(({ el }) => +el.style.getPropertyValue('--in')), 1);
+  $('#toc ol').replaceChildren(...entries.map(({ el, line }) => {
+    const li = document.createElement('li'), b = document.createElement('button'), text = el.cloneNode(true);
+    text.querySelectorAll('.vs, .st, sup').forEach((x) => x.remove());
+    const mk = text.querySelector(':scope > .mk');
+    mk?.remove();
+    b.type = 'button'; b.dataset.line = line; b.className = el.className.replace(/\b(ln|cur|cm-ref)\b/g, '').trim();
+    b.style.setProperty('--in', +el.style.getPropertyValue('--in') - top);
+    b.innerHTML = '<i></i><span></span>';
+    b.firstChild.textContent = mk?.textContent || ''; b.lastChild.textContent = b.title = text.textContent.trim();
+    li.append(b);
+    return li;
+  }));
+  if (!entries.length) $('#toc ol').innerHTML = '<li class="none">No headings or points yet</li>';
+  markToc();
+}
+function markToc() {
+  if ($('#toc').hidden) return;
+  const line = [...doc.children].indexOf(current) + 1, at = entries.findLastIndex((e) => e.line <= line);
+  $('#toc .on')?.classList.remove('on');
+  const b = at >= 0 && $('#toc ol').children[at]?.firstChild;
+  if (!b) return;
+  b.classList.add('on');
+  const box = $('#toc ol'), y = b.offsetTop - box.offsetTop;
+  if (y < box.scrollTop + 20 || y + b.offsetHeight > box.scrollTop + box.clientHeight - 20) box.scrollTop = y - box.clientHeight * .4;
+}
+const tell = (path) => fetch(path, { method: 'POST', headers: { 'x-jot': '1' } }).catch(() => {});
+window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
+$('#toc').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.line) tell('/goto?line=' + b.dataset.line); else toggleOutline();
+  window.webkit?.messageHandlers?.preview?.postMessage('focus'); // the keys go on to Vim
+});
+
 function follow(line) {
   let el = doc.children[line - 1];
   if (document.body.classList.contains('outline-only')) {
@@ -95,6 +136,7 @@ function follow(line) {
   }
   if (!el) return;
   if (el !== current) { current?.classList.remove('cur'); el.classList.add('cur'); current = el; }
+  markToc();
   const r = el.getBoundingClientRect(), h = innerHeight;
   const bottom = el.querySelector('.vs, .st')?.getBoundingClientRect().top ?? r.bottom;
   if (bottom - r.top > h * 0.6) {
@@ -116,7 +158,7 @@ function refresh() {
   options(theme);
   const style = getComputedStyle(doc);
   $('#size').value = parseFloat(style.fontSize);
-  $('#margin').value = margin ?? Math.round(100 * (doc.getBoundingClientRect().left + parseFloat(style.paddingLeft)) / innerWidth);
+  $('#margin').value = margin ?? Math.round(100 * (doc.getBoundingClientRect().left - parseFloat(getComputedStyle(document.body).paddingLeft) + parseFloat(style.paddingLeft)) / innerWidth);
   $('output[for=size]').value = $('#size').value + ' px';
   $('output[for=margin]').value = $('#margin').value + '%';
   if (current) follow([...doc.children].indexOf(current) + 1);
@@ -151,7 +193,9 @@ es.onmessage = (e) => {
   if (m.title !== undefined) document.title = m.title || 'jot';
   if (m.lines) draw(m.lines);
   if (m.study) study = m.study;
+  if (m.toc !== undefined) { $('#toc').hidden = !m.toc; document.body.classList.toggle('toc', !!m.toc); refresh(); }
   if (m.lines || m.study) drawStudy();
+  if (m.lines || m.toc) drawToc();
   if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
   if (m.folds) fold(m.folds);
   if (m.line) { column = m.column ?? 0; follow(m.line); }

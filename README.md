@@ -56,7 +56,7 @@ It works on the same notes folder: read with folding, verses, hymns and study se
 - **Offline** — Pins, reading position, verse highlights, toolbar preferences and recent snapshots are local to this device. After the initial download, **Quote** searches your synced Mac quote folder, quoted excerpts and cached Bible footnotes. Mac version history and direct PDF generation need a connection. Formatted HTML, copying and device printing work offline.
 - **Hardware keyboard** — In reading mode use `gO`, `gb`, `gB`, `za`, `zM`, `zR`, `/`, `i` and `g?`. In the editor use Tab and Shift-Tab, Ctrl-J for the next point, Ctrl-L for a verse, Ctrl-F for a footnote, Ctrl-Q for quotes, Ctrl-T for time and Ctrl-D for margins. Esc finishes editing. Some browsers reserve shortcuts.
 
-After changing the code, `npm run build` is enough for the page; run `bin/jot phone` again for `phone.mjs`. On another Mac that runs `jot phone`, `bin/update` gets the newest version and restarts it.
+After changing the code, `npm run build` is enough for the page; the server restarts by itself when its own files change. On another Mac that runs `jot phone`, `bin/update` gets the newest version. If the two Macs share the jot folder through Syncthing, `dist/` included, run `bin/jot phone` there once instead: new builds then arrive by themselves, and git should only be used on one of the Macs.
 
 ## Vim and the preview in one window
 

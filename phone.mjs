@@ -268,6 +268,29 @@ const server = createServer(async (req, res) => {
     if (!res.headersSent) answer(500, e.message);
   }
 });
+
+/* The page is read from dist/ each time, but this program is only read once. When its files change
+   (a sync, a git pull) it stops, once they have been still for a while, and launchd starts the new one */
+const code = async () => {
+  const names = [];
+  for (const dir of ['', 'src/']) for (const f of await readdir(join(ROOT, dir))) if (/\.m?js$/.test(f) && !f.includes('sync-conflict')) names.push(dir + f);
+  return hash((await Promise.all(names.sort().map(async (f) => f + (await readFile(join(ROOT, f), 'utf8'))))).join('\0'));
+};
+if (/^com\.jot\.phone/.test(process.env.XPC_SERVICE_NAME || '')) {
+  const every = +process.env.JOT_PHONE_LOOK || 60000, began = await code().catch(() => '');
+  let last = began;
+  setInterval(async () => {
+    const now = await code().catch(() => last);
+    if (began && now !== began && now === last) {
+      console.log('jot phone: new version, starting again');
+      setTimeout(() => process.exit(0), 5000).unref();
+      server.close(() => process.exit(0));
+      server.closeIdleConnections();
+    }
+    last = now;
+  }, every).unref();
+}
+
 await mkdir(NOTES, { recursive: true });
 purge();
 server.listen(PORT, '127.0.0.1', () => console.log(`jot phone → http://127.0.0.1:${PORT}`));

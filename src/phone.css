@@ -126,8 +126,8 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone { --foot: max(6px, calc(env(safe-area-inset-bottom) - 12px)); }
   .phone:is(.strip, .keyboard) { --foot: 0px; }
   .phone { --rail: min(100%, 760px); --gutter: clamp(12px, 4vw, 20px); }
-  /* plain at the top, like the status bar above it, which can only have one color */
-  .phone section { background:linear-gradient(var(--bg),transparent 130px),var(--wash),var(--bg); align-items:center; }
+  /* one plain color, the same as iOS gives the status bar above it: that cannot have a tint */
+  .phone section { background:var(--bg); align-items:center; }
   .phone section > * { width:var(--rail); min-width:0; }
   .phone section > header { border:none; padding:calc(10px + env(safe-area-inset-top)) var(--gutter) 7px; gap:9px; }
   .phone button { border-radius:99px; border:none; background-color:var(--neutral); font-weight:520; letter-spacing:-.02em; }

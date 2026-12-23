@@ -2,7 +2,7 @@
 
 A minimal Vim-native note app for taking notes on messages and outlines. It opens straight to a blank note, saves continuously, and loads in about 0.2 s. After the first visit a service worker serves it from cache, even offline.
 
-![An outline in the web app, with its points in a side panel](sample-outline.png)
+![An outline in the web app, with its points in a side panel and a verse opened from its reference](docs/web.png)
 
 jot is made for people who take notes on outlined messages with Bible references, such as those using the Recovery Version. You can type in the browser, in your own Vim with a preview beside it, or on your phone.
 
@@ -26,6 +26,8 @@ In Chrome, open it and use **⋮ → Cast, save and share → Install page as ap
 `npm run dev` runs Vite with hot reload for hacking on it.
 
 ## On the phone
+
+<img src="docs/phone.png" width="280" alt="The same outline in the phone version, for reading">
 
 ```sh
 bin/jot phone        # start it, now and at every login, and copy its address

@@ -102,6 +102,7 @@ try {
   if (!existsSync(at('dist/rcv.txt'))) say('\nFor Recovery Version verses in the web app, get a free app id and token from api.lsm.org\nand enter them in :settings.');
   say('\nThe text of others stays on this computer: do not share dist/, data/ or local.json.');
   say('Start:  npm start  for the web app, or  bin/jot  for Vim with the preview.');
+  say('Learn:  type  :tutorial  in the web app, or choose Help → Jot Tutorial in the Mac app (bin/jot app).');
 } catch (e) {
   console.error(`jot: ${e.message}`);
   process.exitCode = 1;

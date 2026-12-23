@@ -649,7 +649,7 @@ async function loadAbbrevsFromCache() {
 function applyAbbrev(text, quiet) {
   const { count, other } = loadAbbrevText(text);
   const n = runVimLines(view, other);
-  if (!quiet) msg(`${count.toLocaleString()} abbreviations loaded${n ? `, ${n} vim commands` : ''}`);
+  if (!quiet && (count || n)) msg(`${count.toLocaleString()} abbreviations loaded${n ? `, ${n} vim commands` : ''}`);
 }
 async function syncAbbrevFromServer(quiet = true) {
   try {
@@ -782,6 +782,7 @@ const HELP = `
 <tr><td>Space n · :enew</td><td>new blank note</td></tr>
 <tr><td>:w · :q</td><td>(always autosaved) · close → new note</td></tr>
 <tr><td>:rmnote</td><td>delete current note</td></tr>
+<tr><td>:tutorial</td><td>guided lessons, in a new tab</td></tr>
 <tr><td>:sample</td><td>open a sample outline to play with</td></tr>
 <tr><td>u · Ctrl-R</td><td>undo / redo — history survives closing</td></tr>
 <tr><th colspan=2>Outline · folding</th></tr>
@@ -812,12 +813,16 @@ const HELP = `
 </table>`;
 // Searchable help: type to filter (all words must match a row or its section title).
 // ↑/↓ or Ctrl-N/P scroll, Esc closes. `:help fold` opens it pre-filtered.
+// In its own tab, so the note stays where it was; in this one if the browser blocks that.
+const openTutorial = async () => { if (!window.open('tutorial.html', 'jot-tutorial')) { await saveNow(); location.href = 'tutorial.html'; } };
 function showHelp(query = '') {
   const input = h('input', { class: 'pal-in', placeholder: 'Search help…  (e.g. fold, verse, quote, undo)', spellcheck: 'false' });
   const body = h('div', { class: 'help', html: HELP });
   const empty = h('div', { class: 'pal-empty', hidden: '' }, 'no matching keys or commands');
   const count = h('div', { class: 'pal-foot' });
-  const box = h('div', { class: 'pal form helpbox' }, input, body, empty, count);
+  const learn = h('button', { class: 'help-learn', type: 'button' }, 'New here? Start the tutorial');
+  learn.onclick = openTutorial;
+  const box = h('div', { class: 'pal form helpbox' }, input, learn, body, empty, count);
   const rows = [];
   let section = null;
   for (const tr of body.querySelectorAll('tr')) {
@@ -904,6 +909,7 @@ function setupVim() {
   ex('theme', 'them', (a) => { S.theme = a || (S.theme === 'dark' ? 'light' : 'dark'); applySettings(); });
   ex('help', 'h', (a) => showHelp(a));
   ex('sample', 'samp', openSample);
+  ex('tutorial', 'tut', openTutorial);
   ex('source', 'so', async () => { if (!(await syncAbbrevFromServer(false))) sourceAbbrevFile(); });
   ex('T', 'T', async () => { if (!(await syncAbbrevFromServer(false))) await loadAbbrevsFromCache(); msg(`${abbrevs.size.toLocaleString()} abbreviations on`); });
   ex('NT', 'NT', () => { abbrevs.clear(); msg('abbreviations off (:T to reload)'); });

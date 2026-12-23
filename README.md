@@ -19,6 +19,8 @@ npm start            # → http://localhost:4747   (PORT=… to change)
 
 Setup asks four things, and Enter is always a good answer: whether to download the hymns and the list of ministry volumes, whether you have the Recovery Version as a text file, and which books you own to add for searching. Run it again anytime to add more; `npm run setup -- --check` shows what you have. To do without it, run `npm install` and `npm run build`.
 
+New to jot or to Vim? Type `:tutorial` in the web app for 16 short lessons.
+
 In Chrome, open it and use **⋮ → Cast, save and share → Install page as app** to get a standalone window. After that it works offline. The server is only needed to pick up changes to `~/.abbrev.vim`.
 
 `npm run dev` runs Vite with hot reload for hacking on it.

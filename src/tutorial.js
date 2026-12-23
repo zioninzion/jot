@@ -151,7 +151,7 @@ $('#next').onclick = () => {
 };
 function exit() {
   if (bridge) bridge.postMessage('close');
-  else window.close();
+  else { window.close(); location.href = './'; } // a tab opened by its address cannot be closed
 }
 $('#exit').onclick = exit;
 openLesson(index);

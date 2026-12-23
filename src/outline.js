@@ -108,28 +108,26 @@ export const outlineFold = foldService.of((state, from, to) => {
   return end > to ? { from: to, to: end } : null;
 });
 
-/** Each point's own notes, without the points under it; in a study note (`block`), each answer */
-export function ownNotes(doc, block) {
+/** What zn and zN fold: each point with its own notes, without the points under it. The title takes the
+ *  date, speaker and hymns; a scripture reading stays in view. In a study note (`block`), each answer */
+function sections(doc, block) {
   const { byLine } = parseOutline(doc), out = [];
-  let at = null;
   for (let n = 1; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    if (block ? block.test(line.text) : byLine.has(n)) at = /^\s*#\s/.test(line.text) ? null : { line: n, from: line.to, to: line.to };
-    else if (/^\s*speakers?:/i.test(line.text)) at = null;
-    else if (at && /\S/.test(line.text)) { if (at.to === at.from) out.push(at); at.to = line.to; }
+    const line = doc.line(n), t = line.text;
+    if (block ? block.test(t) : byLine.has(n) || /^\s*scripture readings?:/i.test(t) || (!out.length && /\S/.test(t))) out.push({ line: n, from: line.to, to: line.to, title: !!block && /^\s*#\s/.test(t) });
+    else if (out.length && /\S/.test(t)) out.at(-1).to = line.to;
   }
   return out;
 }
+export const ownNotes = (doc, block) => sections(doc, block).filter((r) => r.to > r.from && !r.title);
 
 /** zn: fold or open the notes of the point at the cursor; zN: of every point. False when there are none */
 export function foldNotes(view, all, block) {
   const { doc, selection } = view.state, ln = doc.lineAt(selection.main.head).number;
   let own = ownNotes(doc, block);
   if (!all) {
-    const { byLine } = parseOutline(doc);
-    let n = ln;
-    while (n > 1 && !(block ? block.test(doc.line(n).text) : byLine.has(n)) && !/^\s*speakers?:/i.test(doc.line(n).text)) n--;
-    own = own.filter((r) => r.line === n);
+    const here = sections(doc, block).filter((r) => r.line <= ln).at(-1);
+    own = own.filter((r) => r.line === here?.line);
   }
   if (!own.length) return false;
   const shut = [];

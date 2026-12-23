@@ -11,8 +11,8 @@ import { outlineFold, foldPoints, foldNotes, parseOutline } from './outline.js';
 import { render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { studyInto, looseHtml } from './studyview.js';
-import { points, places, blocks, overlay, resolve, linkText, studyOf, messageOf, isStudy, MARKER, SPEAKER } from './study.js';
-import { noteRefs, rangesOf, parseQuery, fetchVerses, searchVerseText } from './bible.js';
+import { points, places, blocks, overlay, resolve, linkText, studyOf, messageOf, isStudy, MARKER, SPEAKER, READING } from './study.js';
+import { noteRefs, rangesOf, parseQuery, tidyRefs, fetchVerses, searchVerseText } from './bible.js';
 import * as edit from './edit.js';
 import { VERSES, HYMNS, SPEAKERS, QUOTES, COPIED, NOTES, THEMES, COLORS, SIZES, PLAY } from './practice.js';
 
@@ -352,6 +352,7 @@ function lookHere() {
   const l = row().text;
   if (SPEAKER.test(l)) return speaker('');
   if (HYMN.test(l)) return hymnHere();
+  if (READING.test(l) && !l.replace(READING, '').trim()) return reading('');
   if (FIND.test(l)) return say('jot would now search ministrybooks.org for this. Copy the paragraph there, then press gQ here.');
   const ref = refHere();
   if (!ref) return say('no verse reference on this line (try writing Eph 1:7)');
@@ -470,6 +471,12 @@ function hymn(q, fill) {
   const found = HYMNS.filter((h) => q.toLowerCase().split(/\s+/).every((w) => (h[1] + ' ' + h[2]).toLowerCase().includes(w)));
   if (!found.length) return say('no practice hymn has those words (try grace)');
   pick(`${found.length} found · Space pick · Enter insert · Esc cancel`, found.map((h) => ({ label: h[0] + '  ', text: [h[1], '', ...h[2].split('\n')], hymn: hymnTitle(h) })), { done: (on) => add(on.map((h) => h.hymn)) });
+}
+function reading(text) {
+  if (isStudy(cur)) return say('the scripture reading goes in the message note');
+  const old = linesOf().find((l) => READING.test(l))?.replace(READING, '').trim() || '';
+  if (!text) return prompt('Scripture reading:', (v) => v && reading(v), { value: old });
+  apply(edit.reading(here(), tidyRefs(text)));
 }
 function hymnHere() {
   const q = row().text.replace(HYMN, '').trim(), h = HYMNS.find((x) => q === hymnTitle(x));
@@ -674,7 +681,7 @@ function trashList() {
 async function paper(lines, { verses: withVerses, notes = true }) {
   const refs = noteRefs(lines), out = render(lines);
   const html = await Promise.all(out.map(async (b, i) => {
-    if (b.cls === 'find' || (!notes && !/^(h|pt) cm-ol/.test(b.cls))) return '';
+    if (b.cls === 'find' || (!notes && !/^(?:(h|pt) cm-ol|note sr)/.test(b.cls))) return '';
     let more = '';
     if (withVerses) for (const r of refs[i]) { try { more += (await verses(r)).verses.map((v) => `<p><b>${escHtml(v.ref)}</b>${escHtml(v.text)}</p>`).join(''); } catch { /* not in the practice Bible */ } }
     return `<div class="ln ${b.cls}" data-in="${b.indent}">${b.html}${more && `<div class="vs">${more}</div>`}</div>`;
@@ -752,7 +759,7 @@ function themeValue() {
 function help() {
   page(isStudy(cur) ? 'Study keys' : 'jot keys', (isStudy(cur)
     ? [['go', 'to the outline and back'], ['ga', 'where it is answered'], ['gA', 'a study note on a point'], ['gd', 'a new session'], ['Ctrl-J', 'next question'], ['gy', 'share']]
-    : [['gd · gs · gh', 'date, speaker, hymns'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
+    : [['gd · gs · gh · gR', 'date, speaker, hymns, scripture reading'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
     .map(([k, t]) => `<div><code>${k}</code> ${t}</div>`).join(''));
 }
 function quit() {
@@ -768,6 +775,7 @@ function setup() {
   ex('Verse', 'Verse', (a) => (a ? verseCommand(a) : say('add a reference or words: :Verse Eph 1:7')));
   ex('Speaker', 'Speaker', (a) => speaker(a));
   ex('Hymn', 'Hymn', (a) => hymn(a));
+  ex('Reading', 'Reading', (a) => reading(a));
   ex('QuoteAdd', 'QuoteAdd', quoteAdd);
   ex('Quote', 'Quote', quote);
   ex('JotNotes', 'JotNotes', (a) => notesList(a));
@@ -788,7 +796,7 @@ function setup() {
 
   const action = (keys, fn) => { const name = 'jot' + keys; Vim.defineAction(name, () => fn()); for (const k of keys.split(' ')) Vim.mapCommand(k, 'action', name, {}, { context: 'normal' }); };
   action('K', lookHere); action('Q', () => quote('')); action('gQ', () => quoteAdd('')); action('gf', finds);
-  action('gd', date); action('gs', () => speaker('')); action('gS', () => speaker('', true)); action('gh', () => hymn(''));
+  action('gd', date); action('gs', () => speaker('')); action('gS', () => speaker('', true)); action('gh', () => hymn('')); action('gR', () => reading(''));
   action('gn', note); action('gb', () => toggleVerses(false)); action('gB', () => toggleVerses(true)); action('gr', notesHere); action('gl', () => notesList());
   action('gO', () => { outlineOnly = !outlineOnly; draw(); }); action('gy', share); action('g?', help);
   action('go', goStudy); action('ga', ask); action('gA', studyNote);

@@ -118,7 +118,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
 .phone.keyboard #sheet form { padding-bottom: 8px; max-height: 96%; }
 .phone #sheet .verseMark { display: block; margin-top: 2px; min-height: 34px; font-size: 13px; }
 .phone .marked .verseMark, .phone .marked b { color: #493706; }
-.phone.outline-only #doc .ln:is(.h,.pt)[hidden] { display: block !important; }
+.phone.outline-only #doc .ln:is(.h,.pt,.sr)[hidden] { display: block !important; }
 
 /* Phone: compact controls around a continuous reading surface. */
 @media screen {

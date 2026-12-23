@@ -76,6 +76,17 @@ export function parseRef(bookStr, rest) {
   return { book: i, name: b[0], abbr: b[1], rest, display: `${b[1]} ${rest}` };
 }
 
+/** "eph 1:3-6; rom 8" -> "Eph. 1:3-6; Rom. 8"; other words stay as they are */
+export function tidyRefs(text) {
+  let out = '', at = 0;
+  for (const r of findRefs(text)) { out += text.slice(at, r.from) + r.display; at = r.to; }
+  const chapter = new RegExp(`^(\\s*)(${bookAlt})\\.?\\s?(\\d+(?:\\s?[-–,]\\s?\\d+)*)(\\s*)$`, 'i');
+  return (out + text.slice(at)).split(';').map((p) => {
+    const m = chapter.exec(p), i = m && alias.get(norm(m[2]));
+    return i == null ? p : `${m[1]}${BOOKS[i][1]} ${m[3]}${m[4]}`;
+  }).join(';').trim();
+}
+
 export function* findRefs(text) {
   REF_RE.lastIndex = 0;
   let m;

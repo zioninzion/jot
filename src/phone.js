@@ -5,9 +5,9 @@ import { gestures, swipeRows, holdPage, lineEnd, followCaret, previewAt, quoteMa
 import { page as formatted, plain, webPage } from './formatted.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
-import { parseQuery, fetchVerses, searchVerseText, noteRefs } from './bible.js';
+import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
-import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER } from './study.js';
+import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER, READING } from './study.js';
 import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { findHymns, hymnOnLine } from '../hymn-search.mjs';
@@ -785,6 +785,7 @@ const keys = [
   ['Time', () => { const s = state(), t = now(); put({ text: s.text.slice(0, s.at) + t + s.text.slice(s.at), at: s.at + t.length }); }],
   ['Speaker', () => insertSpeaker()],
   ['Hymn', () => insertHymn()],
+  ['Reading', () => insertReading()],
   ['Date', () => put(ed.addDate(state(), now())) || say('This note already has a date')],
 ];
 function toolbar() {
@@ -897,6 +898,18 @@ function insertHymn() {
     const { exact, hymns } = findHymns(await allHymns(), q);
     return hymns.length ? hymns.map((h) => ({ label: `${h[0] || ''} ${h[1]}`.trim(), more: h[3], value: `${h[0] || ''} ${h[1]}`.trim(), on: exact })) : 'No hymn has those words';
   }, (got, at) => put(ed.hymns(at, got)), true);
+}
+function insertReading() {
+  const s = state(), back = () => { box.focus({ preventScroll: true }); box.setSelectionRange(s.at, s.at); };
+  if (isStudy(writing)) return say('The scripture reading goes in the message note');
+  sheet('Scripture reading', '<div class="fields"><input name="q" placeholder="eph 1:3-6; rom 8:29" autocomplete="off" autocapitalize="off" autocorrect="off"></div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Save</button></div>', (f) => {
+    const text = f.q.value.trim();
+    if (!text) { say('Write the references'); return false; }
+    closeSheet(); back(); before = s;
+    put(ed.reading(s, tidyRefs(text)));
+  }, back);
+  form.q.value = s.text.split('\n').find((l) => READING.test(l))?.replace(READING, '').trim() || '';
+  form.q.focus({ preventScroll: true });
 }
 
 /* the visible part above the keyboard */
@@ -1401,7 +1414,7 @@ document.addEventListener('keydown', e => {
       collection = ''; folder = ''; $('#find').value = ref(); $('.back').click();
     },
     ga:() => visit('q'), gA:() => visit('s'), gy:() => shareSheet(open), 'g?':tutorial,
-    gs:tool('Speaker'), gS:tool('Speaker'), gh:tool('Hymn'), gn:tool('Note ¹'), gd:tool('Date'), Q:tool('Quote'),
+    gs:tool('Speaker'), gS:tool('Speaker'), gh:tool('Hymn'), gR:tool('Reading'), gn:tool('Note ¹'), gd:tool('Date'), Q:tool('Quote'),
     K:() => ref() ? verses(ref(),selectedLine) : tool('Verse')(), 'Ctrl-L':tool('Verse'), 'Ctrl-J':tool('Next'),
     Escape:() => document.body.classList.contains('focus') ? focusMode() : $('.back').click(),
   };

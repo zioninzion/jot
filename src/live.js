@@ -86,8 +86,8 @@ function cursorRow(el, line) {
 function follow(line) {
   let el = doc.children[line - 1];
   if (document.body.classList.contains('outline-only')) {
-    while (el && !el.matches('.h, .pt')) el = el.previousElementSibling;
-    el ||= doc.querySelector('.h, .pt');
+    while (el && !el.matches('.h, .pt, .sr')) el = el.previousElementSibling;
+    el ||= doc.querySelector('.h, .pt, .sr');
     if (el !== doc.children[line - 1]) {
       line = [...doc.children].indexOf(el) + 1;
       column = 0;

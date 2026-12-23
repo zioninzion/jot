@@ -85,6 +85,8 @@ export function render(lines) {
     if (FIND.test(line)) return { cls: 'find', indent: base, html: `<span class="mk">⌕</span>${escHtml(line.replace(FIND, '').trim()) || '…'}` };
     // someone else takes over: back to the margin
     if (/^\s*speakers?:/i.test(line)) { base = 0; return { cls: 'speaker', indent: 0, html: text(line.trim()) }; }
+    // stays in view when the notes are hidden
+    if (/^\s*scripture readings?:/i.test(line)) return { cls: 'note sr', indent: base, html: text(line.trim()) };
     return { cls: 'note', indent: base, html: text(line.trim()) };
   });
 }

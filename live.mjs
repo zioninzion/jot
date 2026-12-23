@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { join, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { noteRefs, fetchVerses, searchVerseText, setLoader } from './src/bible.js';
+import { noteRefs, tidyRefs, fetchVerses, searchVerseText, setLoader } from './src/bible.js';
 import { searchLibrary } from './library.mjs';
 import { findHymns, hymnOnLine } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
@@ -97,6 +97,7 @@ createInterface({ input: process.stdin }).on('line', (l) => {
       .then((r) => console.log(JSON.stringify(r)));
     return;
   }
+  if (msg.reading) { console.log(JSON.stringify({ reading: tidyRefs(msg.reading) })); return; }
   if (msg.hymn) {
     // on a line that is already complete, show the words instead
     loadHymns().then((list) => {

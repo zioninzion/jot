@@ -22,6 +22,9 @@ eq('speaker later',e.speaker(S('Speaker: A\n\nI. One|'),'B','8:00 PM'),'Speaker:
 eq('speaker blank',e.speaker(S('|'),'B','8:00 PM'),'Speaker: B\n\n|');
 eq('speaker above empty pt',e.speaker(S('Speaker: A\nI. One\nII. |'),'B','8:00 PM'),'Speaker: A\nI. One\nSpeaker: B (8:00 PM)\nII. |');
 eq('hymn',e.hymns(S('Speaker: A\n\nI. One|'),['1 x','2 y']),'Speaker: A\nHymn: 1 x\nHymn: 2 y\n\nI. One|');
+eq('reading',e.reading(S('# T\nSpeaker: A\nHymn: 1 x\n\nI. One|'),'Eph. 1:3'),'# T\nSpeaker: A\nHymn: 1 x\nScripture Reading: Eph. 1:3\n\nI. One|');
+eq('reading, no header',e.reading(S('# T\nI. One|'),'Eph. 1:3'),'# T\nScripture Reading: Eph. 1:3\n\nI. One|');
+eq('reading changed',e.reading(S('# T\nScripture reading: x\n\nI. O|ne'),'Eph. 1:3'),'# T\nScripture Reading: Eph. 1:3\n\nI. O|ne');
 eq('hymn more',e.hymns(S('Hymn: 1 x\n\nI. One|'),['2 y']),'Hymn: 1 x\nHymn: 2 y\n\nI. One|');
 eq('verse',e.insertBelow(S('A. x — Eph. 4:4|\nB. y'),['> Eph. 4:4 One Body'],'z'),'A. x — Eph. 4:4\n> Eph. 4:4 One Body|\nB. y');
 eq('verse only',e.insertBelow(S('Eph 4:4|'),['> Eph. 4:4 One Body'],'Eph 4:4'),'> Eph. 4:4 One Body|');

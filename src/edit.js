@@ -3,7 +3,7 @@
 // Same rules as vim/plugin/jot.vim; change them together.
 import { Text } from '@codemirror/state';
 import { parseOutline } from './outline.js';
-import { MARKER, SPEAKER } from './study.js';
+import { MARKER, SPEAKER, READING } from './study.js';
 
 const EMPTY = new RegExp(MARKER.source + '\\s*$');
 const NOTE_LINE = /^(\s*note\s*)(\d+)(?=\s*:)/i;
@@ -199,13 +199,23 @@ export function hymns(s, list) {
   return addHeader(s, lines, sp >= 0 ? sp + 1 : headerEnd(lines), add);
 }
 
+/** One scripture reading: below the hymns, else the speaker, else at the top */
+export function reading(s, text) {
+  const { lines, n, col } = split(s), line = 'Scripture Reading: ' + text, old = lines.findIndex((l) => READING.test(l));
+  if (old >= 0) { lines[old] = line; return n === old ? join(lines, n) : join(lines, n, col); }
+  let at = topEnd(lines) - 1;
+  while (at >= 0 && !HYMN.test(lines[at])) at--;
+  if (at < 0) at = lines.slice(0, topEnd(lines)).findIndex((l) => SPEAKER.test(l));
+  return addHeader(s, lines, at >= 0 ? at + 1 : headerEnd(lines), [line]);
+}
+
 /** What the notes list shows, as in Vim's gl */
 export function titleOf(path, text) {
   const study = /\.study\.md$/.test(path), name = path.replace(/^.*\//, '').replace(/(\.study)?\.md$/, '');
   let title = /^\d{4}-\d\d-\d\d-\d{6}$/.test(name) ? '' : name, who = '';
   for (const l of text.split('\n')) {
     if (SPEAKER.test(l)) who ||= l.replace(SPEAKER, '').trim();
-    else if (!title && /[a-z]/i.test(l) && !HYMN.test(l) && !/^\s*(?:date|find):|^\s*\d+\/\d+/i.test(l)) title = l.replace(/^\s*#+\s*(Study: )?/, '').trim();
+    else if (!title && /[a-z]/i.test(l) && !HYMN.test(l) && !READING.test(l) && !/^\s*(?:date|find):|^\s*\d+\/\d+/i.test(l)) title = l.replace(/^\s*#+\s*(Study: )?/, '').trim();
   }
   return { title: (study ? 'Study: ' : '') + (title || '(no title)'), who };
 }

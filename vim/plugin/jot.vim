@@ -94,6 +94,8 @@ function! s:OnUrl(ch, url) abort
       endif
     elseif has_key(l:res, 'words')
       call s:OpenWords(l:res.words)
+    elseif has_key(l:res, 'reading')
+      call s:TidyReading(l:res.reading)
     elseif has_key(l:res, 'hymns')
       call s:OpenHymns(l:res)
     elseif has_key(l:res, 'error')
@@ -268,6 +270,7 @@ endfunction
 " collapses to the main points and not to one line.
 let s:speaker_line = '^\s*speakers\?:'
 let s:hymn_line = '^\s*hymns\?:'
+let s:reading_line = '^\s*scripture readings\?:'
 let s:find_line = '^\s*find:'
 let s:roman = {'i': 1, 'v': 5, 'x': 10, 'l': 50, 'c': 100, 'd': 500, 'm': 1000}
 function! s:Roman(s) abort
@@ -364,38 +367,37 @@ function! JotFold(lnum) abort
   return get(b:jot_folds, a:lnum - 1, 0)
 endfunction
 
-" For zn and zN: [fold levels, points that have notes]. Here a fold is one point and its own notes,
-" so the points under it stay in view. In a study note, a question and its answer
+" For zn and zN: [fold levels, lines that have notes]. Here a fold is one point and its own notes,
+" so the points under it stay in view. The title takes the date, speaker and hymns; a scripture
+" reading stays in view. In a study note, a question and its answer
 function! s:Own() abort
   let l:lines = getline(1, '$')
-  let [l:levels, l:ranks, l:fence] = s:Parse(0)
+  let l:ranks = s:Parse(0)[1]
   let l:study = s:IsStudy()
+  " blank: the lines up to this one are settled
   let [l:out, l:starts, l:at, l:blank] = [[], [], 0, 0]
   for l:i in range(len(l:lines))
     let l:t = l:lines[l:i]
-    if l:study ? l:t =~# s:block_start : l:ranks[l:i]
-      let l:at = l:t =~# '^\s*#\s' ? 0 : l:i + 1
-      call add(l:out, l:at ? '>1' : 0)
-    elseif !l:at || (l:t =~? s:speaker_line && !l:levels[l:i])
-      let l:at = 0
+    if l:t !~# '\S'
       call add(l:out, 0)
-    elseif l:t !~# '\S'
+      continue
+    endif
+    if l:study ? l:t =~# s:block_start : (l:ranks[l:i] || l:t =~? s:reading_line || !l:at)
+      let l:at = l:study && l:t =~# '^\s*#\s' ? 0 : l:i + 1
+      call add(l:out, l:at ? '>1' : 0)
+    elseif !l:at
       call add(l:out, 0)
     else
       " blank lines count only between two lines of the same notes
-      for l:j in range(max([l:at, l:blank]), l:i)
-        if l:j < len(l:out)
-          let l:out[l:j] = 1
-        endif
+      for l:j in range(l:blank, l:i - 1)
+        let l:out[l:j] = 1
       endfor
       call add(l:out, 1)
       if get(l:starts, -1, 0) != l:at
         call add(l:starts, l:at)
       endif
     endif
-    if l:t =~# '\S'
-      let l:blank = l:i + 1
-    endif
+    let l:blank = l:i + 1
   endfor
   return [l:out, l:starts]
 endfunction
@@ -421,12 +423,10 @@ endfunction
 
 " zn: the notes of this point; zN: all notes. Again opens them
 function! s:FoldNotes(all) abort
-  let l:starts = s:Own()[1]
+  let [l:levels, l:starts] = s:Own()
   let l:line = foldclosed('.') > 0 ? foldclosed('.') : line('.')
   if !a:all
-    let l:marks = s:Parse(0)[1]
-    let l:study = s:IsStudy()
-    while l:line > 1 && index(l:starts, l:line) < 0 && !(l:study ? getline(l:line) =~# s:block_start : l:marks[l:line - 1]) && getline(l:line) !~? s:speaker_line
+    while l:line > 1 && l:levels[l:line - 1] isnot# '>1'
       let l:line -= 1
     endwhile
     call filter(l:starts, 'v:val == l:line')
@@ -498,6 +498,7 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gd <Cmd>call <SID>Date()<CR>
   inoremap <buffer> <silent> <expr> <C-T> "\<C-]>" . <SID>Now()
   nnoremap <buffer> <silent> gh <Cmd>call <SID>Hymn('')<CR>
+  nnoremap <buffer> <silent> gR <Cmd>call <SID>Reading('')<CR>
 endfunction
 
 " ]] and [[: to the next or previous point or heading, or question in a study note. Those inside
@@ -730,6 +731,9 @@ function! s:LookHere() abort
     return
   elseif l:line =~? s:hymn_line
     call s:HymnHere()
+    return
+  elseif l:line =~? s:reading_line . '\s*$'
+    call s:Reading('')
     return
   elseif l:line =~? s:find_line
     call s:WebFind()
@@ -1348,7 +1352,7 @@ function! s:Title(path, lines) abort
   for l:l in a:lines
     if l:l =~? s:speaker_line
       let l:speaker = l:speaker ==# '' ? trim(substitute(l:l, '\c' . s:speaker_line, '', '')) : l:speaker
-    elseif l:title ==# '' && l:l =~# '\a' && l:l !~? s:hymn_line && l:l !~? s:find_line && l:l !~? '^\s*date:\|^\s*\d\+/\d\+'
+    elseif l:title ==# '' && l:l =~# '\a' && l:l !~? s:hymn_line && l:l !~? s:reading_line && l:l !~? s:find_line && l:l !~? '^\s*date:\|^\s*\d\+/\d\+'
       let l:title = trim(substitute(l:l, '^\s*#\+\s*\(Study: \)\?', '', ''))
     endif
   endfor
@@ -2699,6 +2703,7 @@ let s:help = [
       \ '  gs       speaker: name or initials (rk)   gS  new one from here',
       \ '  go       study session for this note      ga  ask about this point',
       \ '  gh       hymns: 499 1159, or words from the title',
+      \ '  gR       scripture reading: eph 1:3-6; rom 8:29',
       \ '  gn       note on this word (¹); from the note, back to the word',
       \ '  K        verses and footnotes; on a Hymn: line, the words',
       \ '  gO       toggle outline only in the preview',
@@ -3025,6 +3030,48 @@ function! s:OpenHymns(res) abort
   endif
 endfunction
 
+" gR: one "Scripture Reading:" line, below the hymns, else the speaker, else at the top.
+" The preview's server spells the books as jot does: eph 1:3 -> Eph. 1:3
+function! s:Reading(text) abort
+  if s:IsStudy()
+    call s:Warn('the scripture reading goes in the message note')
+    return
+  endif
+  let l:at = match(getline(1, '$'), '\c' . s:reading_line) + 1
+  let l:old = l:at ? trim(substitute(getline(l:at), '\c' . s:reading_line, '', '')) : ''
+  let l:text = trim(a:text ==# '' ? input('Scripture reading: ', l:old) : a:text)
+  redraw
+  if l:text ==# '' || l:text ==# l:old
+    return
+  endif
+  let l:line = 'Scripture Reading: ' . l:text
+  if l:at
+    call setline(l:at, l:line)
+  else
+    let l:top = s:TopEnd()
+    let l:at = l:top
+    while l:at > 0 && getline(l:at) !~? s:hymn_line
+      let l:at -= 1
+    endwhile
+    let l:at = l:at ? l:at : match(getline(1, l:top), '\c' . s:speaker_line) + 1
+    call s:AddHeader(l:at ? l:at : s:HeaderEnd(), [l:line])
+  endif
+  let s:reading = [bufnr('%'), l:line]
+  call s:Send({'reading': l:text})
+  call s:HeaderDone()
+endfunction
+
+function! s:TidyReading(text) abort
+  let [l:buf, l:line] = get(s:, 'reading', [0, ''])
+  let l:at = l:buf == bufnr('%') ? index(getline(1, '$'), l:line) + 1 : 0
+  let s:reading = [0, '']
+  if l:at && l:line !=# 'Scripture Reading: ' . a:text
+    silent! undojoin
+    call setline(l:at, 'Scripture Reading: ' . a:text)
+    call s:HeaderDone()
+  endif
+endfunction
+
 function! s:AddHymns(hymns) abort
   let l:lines = map(copy(a:hymns), '"Hymn: " . v:val')
   let l:at = s:hymn_at
@@ -3059,6 +3106,7 @@ endfunction
 
 command! -nargs=* -complete=customlist,JotSpeakers Speaker call s:Speaker(<q-args>)
 command! -nargs=* Hymn call s:Hymn(<q-args>)
+command! -nargs=* Reading call s:Reading(<q-args>)
 command! -nargs=* Quote call s:Quote(<q-args>)
 command! -nargs=* -complete=customlist,JotSources QuoteAdd call s:QuoteAdd(<q-args>)
 command! -nargs=+ Verse call s:Look(<q-args>, 0, 1)

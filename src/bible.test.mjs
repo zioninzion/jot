@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { noteRefs } from './bible.js';
+import { noteRefs, tidyRefs } from './bible.js';
 import { render } from './render.js';
 import { findVerse, verseQuery } from '../verse-search.mjs';
 
@@ -26,4 +26,10 @@ test('notes and quotes do not change what the next point means; times and people
 test('they are links in the preview and are found', () => {
   assert.match(render(['I. Romans:', 'A. *All* sinned—3:23.'])[1].html, /data-ref="Rom\. 3:23">3:23</);
   assert.deepEqual(findVerse('I. Romans:\nA. All sinned—3:23.', verseQuery('rom 3:23')), [2]);
+});
+
+test('a scripture reading gets the usual book names', () => {
+  assert.equal(tidyRefs('eph 1:3-6; 1 pet 1:2, 15; 2:19;rom 8:29'), 'Eph. 1:3-6; 1 Pet. 1:2, 15; 2:19;Rom. 8:29');
+  assert.equal(tidyRefs('psalm 22; john 14-16'), 'Psa. 22; John 14-16');
+  assert.equal(tidyRefs('Eph. 1:3-6; see handout'), 'Eph. 1:3-6; see handout');
 });

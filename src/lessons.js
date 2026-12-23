@@ -103,7 +103,7 @@ export const lessons = [
     keys: [
       ['za · zc · zo', 'Toggle, close or open the fold at the cursor. The preview follows Vim.'],
       ['zM · zR', 'Close or open all folds.'],
-      ['zn · zN', 'Fold only the notes, of this point or of all points. Every point stays in view. Press it again to open them.'],
+      ['zn · zN', 'Fold only the notes, of this point or of all points. Every point and the scripture reading stay in view. The date, speaker and hymns fold under the title. Press it again to open them.'],
       ['gO', 'Toggle outline only in the preview. Restore the previous folds, notes, study and open verses with the same shortcut.'],
       ['Aa', 'Adjust preview text size and side margins for the session. Choose “Use theme defaults” to reset both controls.'],
       [':JotStop · :JotPreview', 'Stop or start the live preview service. Verse and library lookups also use it.'],
@@ -173,6 +173,7 @@ export const lessons = [
       ['gd · Ctrl-T', 'Normal mode adds a date at the top. Insert mode adds the date and time at the cursor.'],
       ['gs · gS', 'Set or edit the current speaker. Capital S starts a new speaker here with the time.'],
       [':Speaker Alex Lee', 'Known initials or lowercase names work. Separate speakers with commas, or prefix a name with + to add it. Unknown initials prompt for a full name.'],
+      ['gR · :Reading eph 1:3-6', 'Write or change the Scripture Reading: line. Separate references with semicolons. Book names are spelled out for you, and the line stays in view when notes are hidden.'],
       ['gh · :Hymn 499 1159', 'Enter hymn numbers or words from a title. Select several with Space, then Enter.'],
       ['K · Ctrl-L', 'On a Speaker: or Hymn: line, fill it in. A completed hymn opens its words. Scroll with j, k, Ctrl-D or Ctrl-U. Space pages down and Esc closes.'],
     ],

@@ -5,6 +5,7 @@ import { parseOutline } from './outline.js';
 
 export const MARKER = /^\s*(?:(?:[IVXLCDM]+|[A-Z]|\d+|[a-z]+)[.)]|\((?:\d+|[a-z])\))/;
 export const SPEAKER = /^\s*speakers?:/i;
+export const READING = /^\s*scripture readings?:/i;
 const MARK = /(?<=\S)(?:[⁰¹²³⁴-⁹]+|\^\d{1,2}(?!\d))/g;
 const BLOCK = /^\s*(?:Q\d+[:.]|@\s|#)/;
 const QUESTION = /^\s*(Q\d+)[:.]\s*(.*)$/;

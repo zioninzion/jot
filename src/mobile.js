@@ -118,6 +118,32 @@ export function swipeRows(el, sides) {
   }, true);
 }
 
+/** While on() holds, a drag up or down scrolls the list it is in or nothing: never the page itself */
+export function holdPage(on) {
+  let from, verdict;
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    from = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; verdict = '';
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!from || e.touches.length > 1 || !e.cancelable || !on()) return;
+    if (!verdict) {
+      const dx = e.touches[0].clientX - from.x, dy = e.touches[0].clientY - from.y;
+      if (!dx && !dy) return;
+      verdict = Math.abs(dx) > Math.abs(dy) || canScroll(e.target, dy) ? 'let' : 'hold';
+    }
+    if (verdict === 'hold') e.preventDefault();
+  }, { passive: false });
+}
+function canScroll(el, dy) {
+  for (; el && el !== document.body; el = el.parentElement) {
+    const room = el.scrollHeight - el.clientHeight;
+    if (room < 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+    if (dy > 0 ? el.scrollTop > 0 : el.scrollTop < room - 1) return true;
+  }
+  return false;
+}
+
 export function lineEnd(text, n) {
   return text.split('\n', n).join('\n').length;
 }

@@ -1,7 +1,7 @@
 import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
-import { gestures, swipeRows, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { gestures, swipeRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
@@ -402,7 +402,7 @@ $('#idea').onclick = () => {
     ideas.push(i); save('ideas', i); syncSoon(100);
     say('Added to your ideas');
   });
-  form.t.focus();
+  form.t.focus({ preventScroll: true });
 };
 
 /* ── folders, moving, deleting and the trash ── */
@@ -454,7 +454,7 @@ function newFolder(done) {
     if (!d) return false;
     closeSheet(); done(d);
   });
-  form.d.focus();
+  form.d.focus({ preventScroll: true });
 }
 function queue(op) {
   ops.push({ key: Date.now() + '-' + Math.random().toString(36).slice(2), ...op });
@@ -682,7 +682,7 @@ function ask({ block, kind = 'q' }) {
   if (form.t) form.t.value = old?.text || '';
   form.b.value = old?.body.join('\n') || '';
   form.onclick = (e) => { const p = e.target.closest('[data-p]'); if (!p) return; const x = pts[p.dataset.p]; if (!on.delete(x)) on.add(x); p.classList.toggle('on', on.has(x)); };
-  if (!old) (form.t || form.b).focus();
+  if (!old) (form.t || form.b).focus({ preventScroll: true });
 }
 $('#ask').onclick = () => ask({ kind: 'q' });
 $('#remark').onclick = () => ask({ kind: 's' });
@@ -717,7 +717,7 @@ function write(at) {
   for (const s of ['home', 'read', 'write']) $('#' + s).hidden = s !== 'write';
   box.value = textOf(open); past.length = future.length = 0; lastPast = 0;
   before = state();
-  box.focus();
+  box.focus({ preventScroll: true });
   const pos = at ?? box.value.length;
   box.setSelectionRange(pos, pos); before = state();
   $('#mini').hidden = !look.preview; refreshEditor();
@@ -738,13 +738,13 @@ $('#done').onclick = () => {
 function undo(from, to) {
   const s = from.pop();
   if (!s) return say('No more changes');
-  to.push(state()); box.value = s.text; box.setSelectionRange(s.at, s.at); before = s; lastPast = 0; keep(); box.focus(); refreshEditor();
+  to.push(state()); box.value = s.text; box.setSelectionRange(s.at, s.at); before = s; lastPast = 0; keep(); box.focus({ preventScroll: true }); refreshEditor();
 }
 $('#undo').onclick = () => undo(past, future);
 $('#redo').onclick = () => undo(future, past);
 $('#previewToggle').onclick = () => {
   look.preview = !look.preview; prefs(); $('#mini').hidden = !look.preview;
-  box.focus(); refreshEditor();
+  box.focus({ preventScroll: true }); refreshEditor();
 };
 let frame;
 function refreshEditor() {
@@ -797,14 +797,14 @@ $('#keys').onclick = e => {
   buzz();
   if (b.dataset.key) return runKey(b.dataset.key);
   const a = box.selectionStart, z = box.selectionEnd;
-  const back = () => { box.focus(); box.setSelectionRange(a,z); };
+  const back = () => { box.focus({ preventScroll: true }); box.setSelectionRange(a,z); };
   menu('Writing tools', [...keys.map(([k]) => [k, () => { back(); runKey(k); }]), ['Customize toolbar', customize]], back);
 };
 function runKey(name) { before = state(); keys.find(([k]) => k === name)?.[1](); }
 function customize() {
   const list = new Set(look.toolbar);
   sheet('Choose up to five keys', '<div class="fields">' + keys.map(([name]) => `<button type="button" class="pick ${list.has(name) ? 'on' : ''}">${name}</button>`).join('') + '</div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Save</button></div>', () => {
-    look.toolbar = [...list]; prefs(); toolbar(); closeSheet(); box.focus();
+    look.toolbar = [...list]; prefs(); toolbar(); closeSheet(); box.focus({ preventScroll: true });
   });
   form.onclick = e => {
     const b = e.target.closest('.pick');
@@ -825,9 +825,9 @@ function choose(title, hint, first, find, done, many = false) {
     if (box.value !== s.text) { say('This note changed while the picker was open. Please try again.'); return; }
     const got = on.size ? [...on.values()] : shown.length === 1 ? [shown[0].value] : [];
     if (!got.length) { say('Pick one first'); return false; }
-    closeSheet(); box.focus(); box.setSelectionRange(s.at, s.at); before = s;
+    closeSheet(); box.focus({ preventScroll: true }); box.setSelectionRange(s.at, s.at); before = s;
     done(got, s);
-  }, () => { box.focus(); box.setSelectionRange(s.at, s.at); });
+  }, () => { box.focus({ preventScroll: true }); box.setSelectionRange(s.at, s.at); });
   const list = form.querySelector('.fields');
   let turn = 0;
   const draw = async () => {
@@ -850,7 +850,10 @@ function choose(title, hint, first, find, done, many = false) {
     if (!on.delete(i)) on.set(i, shown[i].value);
     p.classList.toggle('on', on.has(i));
   };
-  form.q.value = first; form.q.focus(); form.q.select(); draw();
+  form.q.value = first; draw();
+  // with something to pick already, the list gets the room of the keyboard on the screen
+  if (first && document.body.classList.contains('keyboard')) document.activeElement?.blur();
+  else { form.q.focus({ preventScroll: true }); form.q.select(); }
 }
 function insertVerse(query = '') {
   const s = state(), n = s.text.slice(0, s.at).split('\n').length, lines = s.text.split('\n').slice(0, n), line = lines[n - 1], here = noteRefs(lines)[n - 1].at(-1);
@@ -868,14 +871,14 @@ function insertVerse(query = '') {
   }, (got, at) => put(ed.insertBelow(at, got.flat().map((l) => '> ' + l), ref0)), true);
 }
 function findLater() {
-  const s = state(), back = () => { box.focus(); box.setSelectionRange(s.at, s.at); };
+  const s = state(), back = () => { box.focus({ preventScroll: true }); box.setSelectionRange(s.at, s.at); };
   sheet('Quote to find later', '<div class="fields"><input name="q" placeholder="Words to look for" autocomplete="off" autocapitalize="off"><input name="where" placeholder="Where: lee; cwwl 1958; romans (can be empty)" autocomplete="off" autocapitalize="off"></div><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Add</button></div>', (f) => {
     const q = f.q.value.trim(), where = f.where.value.trim();
     if (!q) { say('Write what to look for'); return false; }
     closeSheet(); back(); before = s;
     put(ed.insertBelow(s, [`Find: ${q}${where ? ` / ${where}` : ''}`]));
   }, back);
-  form.q.focus();
+  form.q.focus({ preventScroll: true });
 }
 const initials = (name) => { const p = name.toLowerCase().split(/[ .-]+/).filter(Boolean).map((w) => w[0]); return p.length < 2 ? [] : [p.join(''), p[0] + p.at(-1)]; };
 function insertSpeaker() {
@@ -907,6 +910,19 @@ function fit() {
 }
 visualViewport?.addEventListener('resize', () => { fit(); refreshEditor(); });
 visualViewport?.addEventListener('scroll', fit);
+// iOS pushes the page up to show the field that gets the keyboard. Everything here is already
+// sized to what is visible, so that only puts the page and the sheet out of step: undo it.
+let settling = [];
+function settle() {
+  settling.forEach(clearTimeout);
+  settling = [60, 350, 700].map((ms) => setTimeout(() => {
+    if (!touching && (scrollY || visualViewport?.offsetTop)) scrollTo(0, 0);
+    fit();
+  }, ms));
+}
+addEventListener('focusin', settle);
+addEventListener('focusout', settle);
+holdPage(() => !$('#sheet').hidden || document.body.classList.contains('keyboard'));
 
 /* ── sheets ── */
 let form = $('#sheet form'), onCancel = null;
@@ -1060,7 +1076,7 @@ function navigate(search = false) {
   panel.onclick = e => { const b = e.target.closest('[data-line]'); if (b) { closeSheet(); jumpTo(+b.dataset.line); } };
   panel.term.oninput = redraw; redraw();
   panel.onsubmit = e => { e.preventDefault(); panel.querySelector('[data-line]')?.click(); };
-  if (search) panel.term.focus();
+  if (search) panel.term.focus({ preventScroll: true });
 }
 $('#jump').onclick = () => menu('Reading', [
   ['Jump to a point', () => navigate()], ['Find in note', () => navigate(true)],

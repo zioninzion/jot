@@ -1,5 +1,7 @@
 import './glass.js';
 import { lessons } from './lessons.js';
+import { keyOf } from './practice.js';
+import { play, focus } from './playground.js';
 const appearance = matchMedia('(prefers-color-scheme: dark)');
 function updateAppearance() { document.documentElement.dataset.theme = appearance.matches ? 'dark' : 'light'; }
 appearance.addEventListener('change', updateAppearance);
@@ -10,7 +12,8 @@ const bridge = window.webkit?.messageHandlers?.tutorial;
 const state = window.jotProgress ?? JSON.parse(localStorage.getItem('jot-tutorial') || '{}');
 const search = $('#search'), practice = $('#practice');
 let index = Math.max(0, lessons.findIndex(l => l.id === state.current));
-let step, offset, sequence;
+let step, offset, sequence, free = state.practice === 'free';
+const tried = new Set(); // the shortcuts used in this lesson
 
 function save() {
   state.current = lessons[index].id;
@@ -63,15 +66,52 @@ function openLesson(i) {
   $('#intro').textContent = l.intro;
   $('dl').replaceChildren(...l.keys.map(([key, description]) => {
     const row = document.createElement('div');
-    row.append(element('dt', key), element('dd', description));
+    const dt = document.createElement('dt');
+    key.split(' · ').forEach((label, i) => {
+      if (i) dt.append(' · ');
+      // 'h j k l' is four keys
+      label.split(/^(?:\S )+\S$/.test(label) ? ' ' : '\0').forEach((part, j) => {
+        if (j) dt.append(' ');
+        const span = element('span', part);
+        span.dataset.key = keyOf(part);
+        dt.append(span);
+      });
+    });
+    row.append(dt, element('dd', description));
     return row;
   }));
+  tried.clear();
   $('#back').disabled = i === 0;
   $('article').scrollTop = 0;
   draw();
+  mode();
   $('nav [aria-current]').scrollIntoView({ block: 'nearest' });
+  if (free) return;
   practice.focus({ preventScroll: true });
   if (practice.getBoundingClientRect().top > $('article').clientHeight) practice.scrollIntoView({ block: 'nearest' });
+}
+
+/** Guided steps, or a practice note where every key works */
+function mode() {
+  $('#guided').setAttribute('aria-pressed', !free);
+  $('#free').setAttribute('aria-pressed', free);
+  $('#screen').hidden = practice.hidden = free;
+  $('#try').hidden = !free;
+  $('#reset').textContent = free ? '↺ Start over' : '↺ Replay';
+  ticks();
+  if (free) play(lessons[index].id, key => { tried.add(key); ticks(); });
+}
+function choose(on) {
+  free = on;
+  state.practice = on ? 'free' : 'guided';
+  save();
+  mode();
+  if (free) focus(); else practice.focus({ preventScroll: true });
+}
+function ticks() {
+  const keys = [...document.querySelectorAll('dt span')].filter(s => s.dataset.key);
+  keys.forEach(s => s.classList.toggle('tried', free && tried.has(s.dataset.key)));
+  $('#tried').textContent = free ? keys.filter(s => s.classList.contains('tried')).length + ' of ' + keys.length + ' tried' : '';
 }
 
 function draw() {
@@ -80,14 +120,17 @@ function draw() {
   state[l.id] = String(step);
   save();
   list();
-  $('pre').textContent = step ? l.steps[step - 1][2] : l.start;
+  $('#screen').textContent = step ? l.steps[step - 1][2] : l.start;
   $('#next').textContent = lessons.every(complete) ? 'Finish tutorial' :
     index < lessons.length - 1 ? 'Next lesson →' : 'Resume unfinished →';
   $('#keys').replaceChildren();
   if (done) {
     sequence = [];
     $('#task').textContent = lessons.every(complete) ? 'You’ve completed the tutorial.' : 'Lesson complete';
-    $('#hint').textContent = 'Review the shortcuts below or replay this exercise.';
+    $('#hint').textContent = 'Now combine these shortcuts any way you like in a practice note.';
+    const go = element('button', 'Try it yourself →');
+    go.onclick = () => choose(true);
+    $('#keys').append(go);
     return;
   }
   const [action, task] = l.steps[step];
@@ -114,7 +157,7 @@ function mark() {
 function press(key) {
   if (!sequence.length) return;
   if (key !== sequence[offset]) {
-    $('#hint').textContent = 'Try “' + sequence[offset] + '” next. Capital letters use Shift.';
+    $('#hint').textContent = 'Try “' + sequence[offset] + '” next. Capital letters use Shift. To use any key, choose “Try it yourself” above.';
     return;
   }
   if (++offset === sequence.length) {
@@ -140,9 +183,11 @@ practice.onkeydown = e => {
 search.oninput = list;
 search.onkeydown = e => {
   if (e.key === 'Enter') $('nav button')?.click();
-  if (e.key === 'Escape') { search.value = ''; list(); practice.focus(); }
+  if (e.key === 'Escape') { search.value = ''; list(); free ? focus() : practice.focus(); }
 };
-$('#reset').onclick = () => { step = offset = 0; draw(); practice.focus(); };
+$('#guided').onclick = () => choose(false);
+$('#free').onclick = () => choose(true);
+$('#reset').onclick = () => { if (free) { tried.clear(); mode(); return; } step = offset = 0; draw(); practice.focus(); };
 $('#back').onclick = () => openLesson(index - 1);
 $('#next').onclick = () => {
   const next = index + 1 < lessons.length ? index + 1 : lessons.findIndex(l => !complete(l));

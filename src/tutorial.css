@@ -76,3 +76,66 @@ footer { padding: 12px 24px; border-top: 1px solid var(--edge); }
 .tutorial #next { color:var(--on-accent); background:var(--accent); }
 .tutorial footer button { padding-inline:16px; }
 .tutorial nav, .tutorial article { scrollbar-width:thin; }
+
+/* Try it yourself: the preview above, Vim below, as in the Mac app */
+#modes { display:flex; gap:2px; padding:3px; border-radius:99px; background:var(--neutral); }
+.tutorial #modes button { padding:5px 14px; font-size:13px; }
+.tutorial #modes button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); }
+#try { padding:8px 14px 14px; }
+#try > p { font-size:13px; margin:0 4px 4px; }
+#ideas { display:flex; flex-wrap:wrap; gap:4px 6px; margin:0 4px 10px; padding:0; list-style:none; font-size:12.5px; }
+#ideas li { background:var(--neutral); border-radius:8px; padding:2px 9px; }
+#play { --strip:150px; --vim:14px; --side:min(var(--margin,20px),40%); position:relative; display:flex; flex-direction:column; height:clamp(320px,62vh,480px); overflow:hidden; border-radius:14px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+#try.full :is(#ideas, #ideas + *:not(#mac), p) { display:none; }
+#try.full #play { height:78vh; }
+#page { flex:1; min-height:0; overflow:auto; position:relative; }
+#page[hidden] + #vim { flex:1; height:auto; }
+#play #doc, #over .live { font-family:var(--font); font-size:var(--size); line-height:var(--lh); }
+#play #doc { padding-block:18px 40px; }
+#play #study { margin:12px auto 0; }
+#play :is(.cm-ol1,.cm-ol2) { font-size:1.35em; font-weight:650; line-height:1.35; }
+#play .cm-ol10 { font-weight:700; padding-top:.3em; }
+#play .cm-ol11 { font-weight:650; }
+#play :is(.cm-ol12,.cm-ol13,.cm-ol14,.cm-ol15,.cm-ol16) { font-weight:600; }
+#play .cm-ref { color:var(--ref); text-decoration:underline dotted; text-underline-offset:3px; cursor:pointer; }
+#play strong { font:inherit; font-weight:700; color:inherit; letter-spacing:0; text-transform:none; margin:0; }
+#aa { position:sticky; float:right; top:6px; right:6px; margin:6px; z-index:3; font-size:12px; background:var(--panel); border-radius:12px; padding:4px 10px; }
+#aa summary { cursor:pointer; list-style:none; text-align:right; }
+#aa label { display:block; margin:6px 0; }
+#aa input { padding:0; }
+#vim { flex:none; height:var(--strip); border-top:1px solid var(--line); background:var(--bg); }
+#vim .cm-editor { height:100%; outline:none; }
+#vim .cm-scroller { font:var(--vim)/1.5 Menlo, monospace; }
+#vim .cm-content { padding:8px 12px; caret-color:var(--fg); }
+#vim .cm-panels { background:var(--bg); color:var(--dim); border-color:var(--faint); }
+#vim .cm-vim-panel, #vim .cm-vim-panel :is(span,input) { font:13px/1.3 Menlo, monospace; }
+#vim .cm-vim-panel input { color:var(--fg); background:none; border:0; outline:none; border-radius:0; width:auto; flex:1; }
+#vim .cm-fat-cursor { background:var(--accent) !important; color:var(--bg) !important; }
+#vim .cm-editor:not(.cm-focused) .cm-fat-cursor { background:none !important; outline:1px solid var(--accent) !important; }
+#vim .cm-selectionBackground { background:color-mix(in srgb,var(--ref) 32%,transparent) !important; }
+#vim .cm-cursor { border-left-color:var(--fg); }
+#vim .cm-foldPlaceholder { background:var(--faint); color:var(--fg); border:0; }
+#line { display:flex; justify-content:space-between; gap:12px; padding:3px 12px; font:11px/1.6 Menlo, monospace; color:var(--dim); background:var(--panel); }
+#file { margin-left:auto; white-space:nowrap; }
+#over { position:absolute; inset:0; z-index:5; padding:14px; background:color-mix(in srgb,var(--bg) 70%,transparent); outline:none; }
+#over[hidden], #page[hidden] { display:none; }
+#over > * { display:flex; flex-direction:column; max-height:100%; overflow:hidden; padding:10px 12px; border-radius:12px; background:var(--panel); color:var(--fg); box-shadow:0 8px 30px #0005; font:13px/1.55 Menlo, monospace; }
+.pick-head { flex:none; color:var(--dim); font-size:11.5px; margin-bottom:6px; }
+.pick-list { flex:0 1 auto; overflow:auto; }
+.pick-list div { padding:2px 8px; border-radius:6px; white-space:pre; overflow:hidden; text-overflow:ellipsis; cursor:pointer; flex:none; }
+.pick-list .sel { background:color-mix(in srgb,var(--accent) 24%,transparent); }
+.pick-detail { flex:0 1 auto; min-height:44px; overflow:auto; white-space:pre-wrap; border-top:1px solid var(--faint); margin-top:8px; padding:8px 8px 0; color:var(--dim); }
+#over .ask input { margin-top:8px; border-radius:8px; color:var(--fg); background:var(--bg); font:inherit; }
+#over .live { overflow:auto; min-height:80px; --size:15px; padding:4px 10px; }
+#say { min-height:22px; padding:6px 4px 0; font-size:13px; color:var(--accent); }
+#mac { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:10px; }
+#mac[hidden], #shell[hidden], #try[hidden], #practice[hidden], #screen[hidden] { display:none; }
+#mac button { font:12px Menlo, monospace; background:var(--panel); border-radius:9px; padding:6px 9px; }
+#shell { margin-bottom:10px; padding:10px 12px; border-radius:12px; background:#101216; color:#e8e8ea; font:13px/1.5 Menlo, monospace; }
+.tutorial #shell pre { background:none; color:inherit; margin:0; padding:0; min-height:0; max-height:130px; overflow:auto; font:inherit; }
+#shell label { display:flex; gap:8px; }
+.tutorial #shell input { background:none; border:0; border-radius:0; padding:0; font:inherit; outline:none; }
+#shell:focus-within { box-shadow:0 0 0 2px var(--ref); }
+dt .tried { color:var(--fg); background:var(--tint); border-radius:5px; padding:1px 4px; }
+dt .tried::before { content:'✓ '; color:var(--accent); }
+#tried { font:500 13px var(--ui); letter-spacing:0; color:var(--secondary); margin-left:8px; }

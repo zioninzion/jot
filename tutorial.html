@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Jot Tutorial</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/live.css">
 <link rel="stylesheet" href="./src/tutorial.css">
 <link rel="stylesheet" href="/src/glass.css">
 </head>
@@ -23,15 +25,39 @@
     <h1></h1>
     <p id="intro"></p>
     <section aria-label="Practice">
-      <div class="bar"><span class="label">Practice · Simulation</span><button id="reset">↺ Replay</button></div>
-      <pre></pre>
+      <div class="bar">
+        <div id="modes" role="group" aria-label="How to practice"><button id="guided" aria-pressed="true">Guided</button><button id="free" aria-pressed="false">Try it yourself</button></div>
+        <button id="reset">↺ Replay</button>
+      </div>
+      <pre id="screen"></pre>
       <div id="practice" tabindex="0" role="group" aria-label="Shortcut practice">
         <div id="task" aria-live="polite"></div>
         <div id="keys"></div>
         <div id="hint" role="status"></div>
       </div>
+      <div id="try" hidden>
+        <p>A practice note with jot’s own keys. Use the shortcuts below in any order. Some to combine:</p>
+        <ul id="ideas"></ul>
+        <div id="mac" hidden></div>
+        <div id="shell" hidden><pre></pre><label>$ <input aria-label="Practice Terminal" placeholder="jot ls" autocomplete="off" spellcheck="false"></label></div>
+        <div id="play">
+          <div id="page" class="live">
+            <details id="aa"><summary aria-label="Preview settings">Aa</summary>
+              <label>Text size <input id="size" type="range" min="12" max="48"></label>
+              <label>Side margins <input id="margin" type="range" min="0" max="120"></label>
+              <button id="defaults" type="button">Use theme defaults</button>
+            </details>
+            <div id="study" hidden></div>
+            <div id="doc"></div>
+          </div>
+          <div id="vim"></div>
+          <div id="line"><span id="hintline"></span><span id="file"></span></div>
+          <div id="over" role="dialog" tabindex="-1" hidden></div>
+        </div>
+        <div id="say" role="status"></div>
+      </div>
     </section>
-    <h2>Shortcut guide</h2>
+    <h2>Shortcut guide <small id="tried"></small></h2>
     <dl></dl>
   </article>
   <footer><button id="back">← Previous</button><button id="next"></button></footer>

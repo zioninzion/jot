@@ -19,7 +19,7 @@ export const lessons = [
       [':w · :q', 'Type a colon command in normal mode and press Enter. Write the file or close the current Vim window.'],
       ['g? · :keys', 'Show the shortcuts for the current note or toggle the hint line. The full command is :JotKeys.'],
       [':sample · Ctrl-^', 'Open a temporary practice note (:JotSample). Return to your previous buffer with Ctrl-^, often Ctrl-6.'],
-      ['Help → Jot Tutorial', 'Reopen this guide anytime. Practice here is simulated. In the sample note, Jot commands are real, including sharing and library changes.'],
+      ['Help → Jot Tutorial', 'Reopen this guide anytime. Practice here never touches your notes. In the sample note, Jot commands are real, including sharing and library changes.'],
     ],
   },
   {

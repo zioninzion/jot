@@ -83,7 +83,9 @@ esac
 "$root/bin/backup" < /dev/null > /dev/null 2>&1 &
 # notes that have been in the trash for 30 days
 node "$root/trash.mjs" purge < /dev/null > /dev/null 2>&1 &
+# without a .vimrc, Vim may not detect Markdown, which starts the preview
 JOT_ROOT=$root exec vim \
+  --cmd 'filetype on' \
   --cmd 'let &runtimepath .= "," . $JOT_ROOT . "/vim"' \
   --cmd 'let g:jot_autostart = 1 | let g:jot_notes = 1 | let g:instant_markdown_autostart = 0 | let g:jot_list = '$list \
   -c 'set nobackup autoread | autocmd FocusGained * silent! checktime' -- "$@"

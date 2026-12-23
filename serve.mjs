@@ -14,8 +14,9 @@ createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   try {
     if (path === '/abbrev.vim') {
+      const body = await readFile(ABBREV).catch(() => ''); // not everyone has one
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(await readFile(ABBREV));
+      return res.end(body);
     }
     let file = normalize(join(ROOT, path));
     if (!file.startsWith(ROOT)) throw 0;

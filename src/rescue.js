@@ -1,6 +1,6 @@
 // The browser does not wait for IndexedDB when a page is closed, but it does for localStorage.
 // So a note that is not saved yet is also kept there, and put in its place the next time jot opens.
-// A record is {note, state}, as saveNow writes them.
+// A record is {note, state}, as saveNow in main.js writes them; the phone has its own kind of note.
 const KEY = 'jot-rescue:';
 
 export function keep(storage, rec) {

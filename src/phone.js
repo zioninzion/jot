@@ -8,6 +8,7 @@ import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { overlay, points, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER } from './study.js';
+import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { findHymns, hymnOnLine } from '../hymn-search.mjs';
 import { verseQuery, findVerse } from '../verse-search.mjs';
@@ -35,8 +36,20 @@ async function tx(store, mode, fn) {
   const t = (await DB).transaction(store, mode), req = fn(t.objectStore(store));
   return new Promise((res, rej) => { t.oncomplete = () => res(req?.result); t.onerror = t.onabort = () => rej(t.error); });
 }
-const save = (store, v, k) => tx(store, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k))).catch((e) => say('Not saved on the phone: ' + e.message));
-const drop = (store, k) => tx(store, 'readwrite', (s) => s.delete(k));
+const store1 = (store, v, k) => tx(store, 'readwrite', (s) => (k === undefined ? s.put(v) : s.put(v, k)));
+const saving = new Map(); // what is being written now; the page may be closed before it is done
+let stamp = 0;
+function save(store, v, k) {
+  const id = `${store}/${k ?? v.path ?? v.id}`, rec = { note: { id, updated: stamp = Math.max(stamp + 1, Date.now()), store, v, k } };
+  saving.set(id, rec);
+  return store1(store, v, k).then(() => forget(localStorage, rec.note), (e) => say('Not saved on the phone: ' + e.message))
+    .then(() => { if (saving.get(id) === rec) saving.delete(id); });
+}
+function drop(store, k) {
+  saving.delete(`${store}/${k}`); forget(localStorage, { id: `${store}/${k}`, updated: Infinity });
+  return tx(store, 'readwrite', (s) => s.delete(k));
+}
+const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, rec); };
 
 const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, dirty, time}
 let dirs = []; // the Mac's folders, empty ones too
@@ -150,10 +163,10 @@ function apply(r, sent) {
     if (n && !n.dirty && n.text !== box.value) { const at = box.selectionStart; box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
   } else if (notes.has(open)) drawNote(); else show('home');
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else sync(); });
 addEventListener('online', () => sync());
 addEventListener('offline', () => { failed = true; status(); });
-addEventListener('pagehide', () => { if (open) prefs(); });
+addEventListener('pagehide', () => { if (open) prefs(); leave(); });
 setInterval(() => { if (!document.hidden) sync(); }, 15000);
 $('#sync').onclick = () => sync();
 
@@ -1251,6 +1264,8 @@ document.addEventListener('keydown', e => {
 });
 
 /* ── start ── */
+// a copy that is still there was not saved in time, so it is the newest
+await recover(localStorage, { get: async () => null, put: (_, { store, v, k }) => store1(store, v, k) }).catch((e) => console.error(e));
 const [n0, i0, sp, th, lk, op0, bin0, dirs0, lib, history0] = await Promise.all([tx('notes', 'readonly', (s) => s.getAll()), tx('ideas', 'readonly', (s) => s.getAll()), ...['speakers', 'themes', 'look', 'ops', 'bin', 'dirs', 'library', 'versions'].map((k) => tx('kv', 'readonly', (s) => s.get(k)))]);
 for (const n of n0) notes.set(n.path, n);
 ideas = i0; speakers = sp || speakers; themes = th || themes; look = { ...look, ...lk }; ops = op0 || ops; bin = bin0 || bin; dirs = dirs0 || dirs;

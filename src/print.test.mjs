@@ -74,3 +74,14 @@ test('points with something under them open and close in the HTML file', async (
   assert.equal(two.match(/<details open>/g).length, 3);
   assert.equal(two.match(/<\/details>/g).length, 3);
 });
+
+test('notes under a point can be hidden, the lines under the title cannot', async () => {
+  const { webPage, page } = await import('../share.mjs');
+  const lines = ['# T', 'Speaker: Al', 'I. One', 'a note', '    A. Sub'];
+  const out = webPage([{ lines }], 'T');
+  assert.match(out, /<p class="n"[^>]*>a note/);
+  assert.match(out, /<p style[^>]*>Speaker: Al/);
+  assert.match(out, /<p class="i" tabindex="-1"[^>]*>A\./);
+  new Function(/<script>([^]*)<\/script>/.exec(out)[1]); // it parses
+  assert.doesNotMatch(page(lines), /class="[in]"|tabindex/);
+});

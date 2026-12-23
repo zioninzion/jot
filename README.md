@@ -100,7 +100,11 @@ bin/jot pdf "Dec Semi 27" --outline
 bin/jot html campus/romans                # a web page instead (a folder works too)
 ```
 
-In the web page, click a heading or a point to close or open what is under it; the buttons at the top do all of them. Printed, everything is open.
+In the web page, click a heading or a point to close or open what is under it. **Hide notes** leaves only the outline (in a study note, only the questions). Printed, everything is open. Keys:
+
+- `j` `k` or `↓` `↑` move between the points, `g` and `G` go to the first and last
+- `h` or `←` closes a point, then goes to the one above it; `l` or `→` opens it, then goes into it
+- `n` hides or shows the notes of this point, `N` all notes
 
 A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with its license.
 

@@ -239,7 +239,7 @@ export const lessons = [
     keys: [
       ['gy', 'Open the sharing menu in normal mode. Press Esc to cancel.'],
       ['gy then c', 'Copy formatted text for mail or another app. A plain text version is included.'],
-      ['gy then h', 'Save the note as a web page (an HTML file) whose points open and close.'],
+      ['gy then h', 'Save the note as a web page (an HTML file) whose points open and close. In it, j k move, h l close and open, n hides a point’s notes and N all notes.'],
       ['gy then p', 'Save a PDF with your notes. PDF generation requires Chrome, Edge or Brave.'],
       ['gy then v', 'Include verse text under each point. Comparison references marked cf. and verses already quoted are skipped.'],
       ['gy then o', 'Print only the outline. This is independent of the gO reading view.'],

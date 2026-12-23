@@ -8,7 +8,8 @@
     "build": "vite build",
     "songs": "node bin/get-songs.mjs",
     "volumes": "node bin/get-volumes.mjs",
-    "start": "node serve.mjs"
+    "start": "node serve.mjs",
+    "setup": "node bin/setup.mjs"
   },
   "license": "AGPL-3.0-or-later",
   "type": "module",

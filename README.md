@@ -11,10 +11,13 @@ jot is made for people who take notes on outlined messages with Bible references
 **Not included:** the Recovery Version text and footnotes, hymn words and ministry books are copyrighted, so they are not in this repository. Without them, verses come from the web; see [Recovery Version text](#recovery-version-text). Do not publish a `dist/` folder built with them.
 
 ```sh
-npm install
-npm run build
+git clone https://github.com/zioninzion/jot.git
+cd jot
+npm run setup        # installs, asks about your library, and builds
 npm start            # → http://localhost:4747   (PORT=… to change)
 ```
+
+Setup asks four things, and Enter is always a good answer: whether to download the hymns and the list of ministry volumes, whether you have the Recovery Version as a text file, and which books you own to add for searching. Run it again anytime to add more; `npm run setup -- --check` shows what you have. To do without it, run `npm install` and `npm run build`.
 
 In Chrome, open it and use **⋮ → Cast, save and share → Install page as app** to get a standalone window. After that it works offline. The server is only needed to pick up changes to `~/.abbrev.vim`.
 
@@ -221,6 +224,7 @@ src/phone.js    phone app (src/edit.js: outline keys, src/study.js: study notes;
 bin/phone       sets it up
 bin/pick.js     color wheel and font list for themes
 bin/backup      version history and iCloud copy
+setup.mjs       jot setup (bin/setup.mjs: the questions)
 rcv.mjs         reads the local Recovery Version text and footnotes at build time
 local.mjs       finds those files, from local.json
 bin/jot         opens Vim with the preview

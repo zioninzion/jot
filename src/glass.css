@@ -53,6 +53,10 @@
 .v-copy, .pop-foot, .v-ver { color:var(--secondary); }
 .fn summary { padding-block:4px; }
 .fn p { padding: 0 8px; }
+/* footnotes side by side; an open one takes a line of its own */
+.fns { display: flex; flex-wrap: wrap; gap: 0 1.1em; margin: 0 0 .3em 1em; }
+.fns .fn { margin: 0; max-width: 100%; }
+.fns .fn[open] { flex: 0 0 100%; }
 #reading { border-radius: 24px; padding:0; right:16px; top:14px; color:var(--fg); }
 #reading summary { padding: 10px 15px; font: 550 16px/20px var(--ui); border-radius: inherit; }
 #reading summary::-webkit-details-marker { display:none; }

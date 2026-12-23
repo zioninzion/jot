@@ -778,6 +778,9 @@ function insertHymn() {
 
 /* the visible part above the keyboard */
 function fit() {
+  // an icon added while the page still asked for black-translucent: iOS keeps a strip below the page
+  const top = parseFloat(getComputedStyle(document.body).getPropertyValue('padding-top')) || 0;
+  document.body.classList.toggle('strip', !!navigator.standalone && innerHeight > innerWidth && top > 20 && screen.height - innerHeight > 20);
   const v = window.visualViewport, w = $('#write'), sh = $('#sheet');
   document.body.classList.toggle('keyboard', !!v && innerHeight - v.height > 120);
   for (const el of [w, sh]) { el.style.top = (v?.offsetTop || 0) + 'px'; el.style.height = (v?.height || innerHeight) + 'px'; }
@@ -1272,7 +1275,7 @@ ideas = i0; speakers = sp || speakers; themes = th || themes; look = { ...look, 
 library = lib || {}; versions = history0 || {};
 toolbar();
 history.replaceState(null, '');
-dress(); show('home'); sync();
+fit(); dress(); show('home'); sync();
 if (!look.tourDismissed) invite();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((r) => r.active.postMessage('fill')).catch(() => {});

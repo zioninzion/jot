@@ -1,6 +1,6 @@
 /* jot on the phone (phone.html); note styles come from style.css and live.css */
 html:has(.phone) { height: 100%; overflow: hidden; -webkit-text-size-adjust: 100%; }
-body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 18px; --w: 100%; -webkit-tap-highlight-color: transparent; }
+body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 18px; --w: 100%; padding-top: env(safe-area-inset-top); -webkit-tap-highlight-color: transparent; }
 .phone section { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 .phone section[hidden], .phone [hidden] { display: none !important; }
 .phone header { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 6px) 8px 6px; border-bottom: 1px solid var(--faint); flex: none; }
@@ -122,6 +122,9 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
 
 /* Phone: compact controls around a continuous reading surface. */
 @media screen {
+  /* room below the bottom bars: clear of the home indicator, and no more */
+  .phone { --foot: max(6px, calc(env(safe-area-inset-bottom) - 12px)); }
+  .phone:is(.strip, .keyboard) { --foot: 0px; }
   .phone { --rail: min(100%, 760px); --gutter: clamp(12px, 4vw, 20px); }
   .phone section { background:var(--wash),var(--bg); align-items:center; }
   .phone section > * { width:var(--rail); min-width:0; }
@@ -149,7 +152,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #folders button { display:flex; align-items:center; gap:6px; padding:0 13px; color:var(--secondary); font-size:14px; }
   .phone #folders .glyph { width:17px; height:17px; }
   .phone #folders button.on { background:var(--tint); color:var(--accent); }
-  .phone #list { padding:0 var(--gutter) 72px; scrollbar-width:thin; }
+  .phone #list { padding:0 var(--gutter) calc(72px + var(--foot)); scrollbar-width:thin; }
   .phone .row { position:relative; padding:14px; border:0; background:color-mix(in srgb,var(--panel) 66%,transparent); }
   .phone .row:first-child { border-top-left-radius:24px; border-top-right-radius:24px; }
   .phone .row:last-child { border-bottom-left-radius:24px; border-bottom-right-radius:24px; }
@@ -165,7 +168,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone .row i { color:var(--secondary); font:400 15px/1.42 var(--ui); margin:2px 0; }
   .phone .row span { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; font:440 12px/1.45 var(--ui); color:var(--dim); }
   .phone .none { text-align:center; color:var(--secondary); }
-  .phone #home footer { isolation:isolate; position:absolute; bottom:0; padding:0 var(--gutter); border:none; gap:10px; align-items:flex-end; pointer-events:none; }
+  .phone #home footer { isolation:isolate; position:absolute; bottom:0; padding:0 var(--gutter) var(--foot); border:none; gap:10px; align-items:flex-end; pointer-events:none; }
   .phone #home footer > * { pointer-events:auto; }
   .phone #home footer::before { content:''; position:absolute; inset:-15px 0 0; z-index:-1; background:linear-gradient(transparent,var(--bg)); }
   .phone #views { position:relative; isolation:isolate; border-radius:40px; padding:4px; margin:0; gap:0; flex:1; }
@@ -183,7 +186,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
     box-shadow:var(--depth);
   }
   .phone #where { text-align:left; font-size:17px; letter-spacing:-.035em; }
-  .phone #read footer, .phone #keys { width:calc(var(--rail) - 2 * var(--gutter)); padding:3px; gap:0; margin:1px auto 0; border-radius:32px; }
+  .phone #read footer, .phone #keys { width:calc(var(--rail) - 2 * var(--gutter)); padding:3px; gap:0; margin:1px auto var(--foot); border-radius:32px; }
   .phone #read footer button, .phone #keys button { background:transparent; border:0; font-size:14px; min-height:42px; padding:0 5px; }
   .phone #read footer button:active { background:var(--neutral); }
   .phone #hide { color:var(--accent); }
@@ -191,7 +194,7 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #text { background:transparent; padding:12px var(--gutter) 8px; }
   .phone #writeStatus { text-align:center; color:var(--secondary); }
   .phone #previewToggle[aria-pressed=true] { color:var(--accent); background:var(--tint); }
-  .phone #keys { width:calc(var(--rail) - 14px); margin-top:3px; }
+  .phone #keys { width:calc(var(--rail) - 14px); margin-top:3px; padding-bottom:3px; }
   .phone.keyboard #keys { padding:2px; }
   .phone #keys button { font-size:15px; }
   .phone #sheet { background:#04091152; justify-content:center; }

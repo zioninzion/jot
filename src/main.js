@@ -5,6 +5,7 @@ import { history, historyField, defaultKeymap, historyKeymap } from '@codemirror
 import { codeFolding, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, foldAll, unfoldAll } from '@codemirror/language';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { get, put, del, all, uid } from './db.js';
+import { forget, keep, recover } from './rescue.js';
 import SAMPLE from '../sample-outline.md?raw';
 import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
@@ -195,24 +196,37 @@ function scheduleSave(ms) {
 }
 function markDirty() { $('#dot').classList.toggle('on', dirty); }
 
+const saving = new Map(); // note id -> what is being written now
+
+function snapshot() {
+  const state = view.state, text = state.doc.toString(), now = Date.now(), folds = [];
+  foldedRanges(state).between(0, state.doc.length, (from, to) => { folds.push({ from, to }); });
+  return { note: { id: cur.id, title: titleOf(text), text, created: cur.created, updated: now }, state: { json: state.toJSON({ history: historyField }), folds, at: now } };
+}
+
 async function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   if (!view || !cur.id) return;
-  const state = view.state;
-  const text = state.doc.toString();
-  if (!text.trim() && !cur.saved) { dirty = false; markDirty(); return; } // never persist untouched blanks
-  const now = Date.now();
-  const folds = [];
-  foldedRanges(state).between(0, state.doc.length, (from, to) => { folds.push({ from, to }); });
-  const json = state.toJSON({ history: historyField });
-  const wasDirty = dirty;
+  if (!view.state.doc.toString().trim() && !cur.saved) { dirty = false; markDirty(); return; } // never persist untouched blanks
+  const mine = cur, rec = snapshot(), { note } = rec; // another note may be open when it is done
+  const changed = dirty || !mine.saved;
   dirty = false;
+  if (changed) saving.set(note.id, rec);
   try {
-    if (wasDirty || !cur.saved) await put('notes', { id: cur.id, title: titleOf(text), text, created: cur.created, updated: now });
-    await put('kv', { json, folds, at: now }, 'state:' + cur.id);
-    cur.saved = true;
-  } catch (e) { dirty = true; msg('save failed: ' + e.message, 5000); }
+    if (changed) await put('notes', note);
+    await put('kv', rec.state, 'state:' + note.id);
+    mine.saved = true;
+    forget(localStorage, note);
+  } catch (e) { if (cur === mine) dirty = true; else keep(localStorage, rec); msg('save failed: ' + e.message, 5000); }
+  if (saving.get(note.id) === rec) saving.delete(note.id);
   markDirty();
+}
+
+/** When the page goes away: saves, and keeps a copy of what may not be saved in time */
+function leave() {
+  for (const rec of saving.values()) keep(localStorage, rec);
+  if (dirty && (cur.saved || view.state.doc.toString().trim())) keep(localStorage, snapshot());
+  if (dirty || cur.saved) saveNow();
 }
 
 function openSample() {
@@ -1018,6 +1032,7 @@ function editorTools() {
   }
 }
 function boot() {
+  recover(localStorage, { get, put }).catch((e) => console.error(e));
   editorTools();
   applySettings();
   cur = { id: uid(), created: Date.now(), saved: false };
@@ -1052,10 +1067,9 @@ function boot() {
   });
   $('#outline').addEventListener('focus', () => document.body.classList.add('olfocus'));
   $('#outline').addEventListener('blur', () => document.body.classList.remove('olfocus'));
-  const flush = () => { if (dirty || cur.saved) saveNow(); };
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
-  window.addEventListener('pagehide', flush);
-  window.addEventListener('blur', flush);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && leave());
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('blur', leave);
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) try { navigator.keyboard.unlock(); } catch {} });
   $('#dot').title = 'unsaved changes';
 

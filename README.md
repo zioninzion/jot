@@ -210,7 +210,7 @@ src/abbrev.js   :iabbrev engine
 src/outline.js  outline parser + fold service
 src/bible.js    reference regex + verse fetching
 src/quotes.js   quote library
-src/db.js       IndexedDB
+src/db.js       IndexedDB (src/rescue.js: what was typed just before the page closed)
 live.mjs        preview server, started by the Vim plugin
 vim/            Vim plugin (:JotPreview)
 library.mjs     quote search for the Vim picker

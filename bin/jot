@@ -49,7 +49,7 @@ case ${1-} in
       [ -n "$idea" ] || exit 1
       new=$(mktemp) || exit 1
       # newest first, under the Inbox heading (added at the end if it was removed)
-      IDEA="- $idea ($(date +%Y-%m-%d))" awk '
+      IDEA="- $idea ($(date '+%Y-%m-%d %H:%M:%S'))" awk '
         { print }
         !done && /^## Inbox[ \t]*$/ { print ENVIRON["IDEA"]; done = 1 }
         END { if (!done) print "\n## Inbox\n" ENVIRON["IDEA"] }' "$ideas" > "$new" &&

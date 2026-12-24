@@ -104,7 +104,7 @@ async function change({ path, base, text }) {
 
 const IDEAS = '# Ideas\n\n## Inbox\n\n## Doing now\n\n## Vibe coding\n\n## Other projects\n\n## Parked\n';
 async function idea({ text, date }) { // as `jot idea` does it
-  const line = `- ${String(text).replace(/\s+/g, ' ').trim()} (${/^\d{4}-\d\d-\d\d$/.test(date) ? date : new Date().toISOString().slice(0, 10)})`;
+  const line = `- ${String(text).replace(/\s+/g, ' ').trim()} (${/^\d{4}-\d\d-\d\d( \d\d:\d\d:\d\d)?$/.test(date) ? date : new Date().toLocaleString('sv')})`;
   const lines = ((await read('ideas.md')) || IDEAS).split('\n');
   if (lines.includes(line)) return; // sent twice
   const at = lines.findIndex((l) => /^## Inbox[ \t]*$/.test(l));

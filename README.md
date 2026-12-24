@@ -125,7 +125,7 @@ bin/jot romans      # open or start ~/jot-notes/romans.md (campus/romans works t
 bin/jot ls          # list the notes; `ls grace` lists those containing "grace"
 bin/jot ls eph 4:4  # list the notes that mention a verse (`eph 4` for the chapter)
 bin/jot last        # open the note changed last
-bin/jot idea a tool that does x   # add an idea to the inbox in ideas.md (no words: it asks)
+bin/jot idea a tool that does x   # add an idea to the inbox in ideas.md, with the date and time (no words: it asks)
 bin/jot ideas       # open ideas.md, to sort them
 bin/jot folder      # show the notes folder in Finder
 ```

@@ -420,7 +420,8 @@ $('#idea').onclick = () => {
   sheet('New idea', `<textarea name="t" placeholder="Goes to the inbox in ideas.md"></textarea><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Add</button></div>`, (f) => {
     const text = f.t.value.replace(/\s+/g, ' ').trim();
     if (!text) return false;
-    const i = { id: day() + '-' + Math.random().toString(36).slice(2), text, date: day() };
+    const d = new Date(), time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(':');
+    const i = { id: day(d) + '-' + Math.random().toString(36).slice(2), text, date: `${day(d)} ${time}` };
     ideas.push(i); save('ideas', i); syncSoon(100);
     say('Added to your ideas');
   });

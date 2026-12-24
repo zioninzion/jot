@@ -1,6 +1,7 @@
 // Ministry quote library: your collected excerpts from CWWN, CWWL and the Life-studies.
 import { all, put, del, putMany, uid } from './db.js';
 import { BOOK_NAMES } from './bible.js';
+import { prepare, rank } from './rank.js';
 
 export let quotes = null;
 export async function loadQuotes() {
@@ -83,12 +84,10 @@ export function searchQuotes(query, limit = 60) {
     const f = COLL.find(([re]) => re.test(words[0].replace(/:$/, '')));
     if (f) { qs = qs.filter(f[1]); words = words.slice(1); }
   }
-  const out = [];
-  for (const q of qs) {
-    const s = (q._s ||= `${q.text} ${q.author || ''} ${q.source} ${q.loc || ''} ${q.tags || ''}`.toLowerCase());
-    if (words.every((w) => s.includes(w))) { out.push(q); if (out.length >= limit) break; }
-  }
-  return out;
+  if (!words.length) return qs.slice(0, limit);
+  // the title of a quote is where it is from
+  const doc = (q) => (q._s ||= prepare([[q.source, q.loc].filter(Boolean).join(' '), q.tags], `${q.text}\n${q.author || ''}`));
+  return rank(qs, words.join(' '), doc, true).slice(0, limit).map(({ item }) => item);
 }
 
 export function authorOf(source) {

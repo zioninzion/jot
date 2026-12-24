@@ -1,8 +1,10 @@
 // Finding hymns in the list that hymns.mjs builds; used by Vim's server and the phone.
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f‘’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+import { bestLine, byTitle, plain, prepare, rank } from './src/rank.js';
+
+const docs = new WeakMap(); // hymn -> what is searched
 
 /** "499" or "499, 1159" gives those hymns (exact); anything else searches
- *  the titles, then the words. A hit in the words has the matching line as a 5th item. */
+ *  the titles and the words (see src/rank.js). A hit in the words has the best line as a 5th item. */
 export function findHymns(list, q, limit = 60) {
   if (/^[\s,;&#\d]*\d[\s,;&#\d]*$/.test(q)) {
     const hymns = q.match(/\d+/g).map((n) => {
@@ -12,19 +14,12 @@ export function findHymns(list, q, limit = 60) {
     });
     return { exact: true, hymns };
   }
-  const phrase = plain(q), wanted = phrase.split(' ').filter(Boolean);
-  if (!wanted.length) return { exact: false, hymns: [] };
-  const all = (t) => wanted.every((w) => t.includes(' ' + w));
-  const hits = [];
-  for (const h of list) {
-    const t = ` ${plain(h[1])}`;
-    if (all(t)) { hits.push([t.startsWith(' ' + phrase) ? 5 : t.includes(' ' + phrase) ? 4 : 3, h]); continue; }
-    const body = (h.plain ||= ` ${plain(h[2] || '')}`);
-    if (!all(body)) continue;
-    const line = h[2].split('\n').find((l) => all(` ${plain(l)}`));
-    hits.push([body.includes(' ' + phrase) ? 2 : line ? 1 : 0, [h[0], h[1], h[2], h[3], (line || '').trim()]]);
-  }
-  return { exact: false, hymns: hits.sort((a, b) => b[0] - a[0]).slice(0, limit).map((h) => h[1]) };
+  const hits = rank(list, q, (h) => docs.get(h) || docs.set(h, prepare(h[1], h[2] || '')).get(h));
+  return { exact: false, hymns: hits.slice(0, limit).map(({ item: h, score }) => {
+    if (byTitle(score)) return h;
+    const lines = (h[2] || '').split('\n');
+    return [h[0], h[1], h[2], h[3], (lines[bestLine(q, lines)] || '').trim()];
+  }) };
 }
 
 /** The hymn on a finished "Hymn:" line, "499 Oh, what a life!..." or just a title; else null */

@@ -1623,24 +1623,32 @@ function! s:Notes(words) abort
   call s:Autosave(0)
   let l:dir = s:NotesDir()
   let l:want = split(tolower(a:words))
-  " a verse or a chapter ("eph 4:4", "eph 4") finds the notes that mention it in any form
-  let l:hits = v:null
-  if a:words =~# '\a.*\d' && executable('node')
-    silent! let l:hits = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, a:words], 'shellescape(v:val)'))))
+  " a verse or a chapter ("eph 4:4", "eph 4") finds the notes that mention it in any form;
+  " words find the best notes first (src/rank.js). Without node: the notes with the words, newest first
+  let l:found = v:null
+  if !empty(l:want) && executable('node')
+    silent! let l:found = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, a:words], 'shellescape(v:val)')) . ' 2>/dev/null'))
   endif
-  let l:verse = type(l:hits) == v:t_dict
+  let l:ranked = type(l:found) == v:t_dict
+  let l:verse = l:ranked && l:found.verse
+  let l:hits = {}
+  let l:place = {}
+  for [l:path, l:at] in l:ranked ? l:found.notes : []
+    let l:place[l:path] = len(l:place)
+    let l:hits[l:path] = l:at
+  endfor
   let l:items = []
-  for l:path in globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
+  for l:path in l:ranked ? map(copy(l:found.notes), 'v:val[0]') : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
     let l:lines = readfile(l:path)
     let l:text = tolower(join([l:path[len(l:dir):]] + l:lines, "\n"))
-    if l:verse ? !has_key(l:hits, l:path) : !empty(filter(copy(l:want), 'stridx(l:text, v:val) < 0'))
+    if !l:ranked && !empty(filter(copy(l:want), 'stridx(l:text, v:val) < 0'))
       continue
     endif
     let l:folder = fnamemodify(l:path[len(l:dir) + 1:], ':h')
     call add(l:items, {'on': 0, 'note': 0, 'path': l:path, 'time': getftime(l:path), 'out': [],
           \ 'label': strftime('%b %e %l:%M %p  ', getftime(l:path)) . (l:folder ==# '.' ? '' : l:folder . '/ '),
-          \ 'line': l:verse ? l:hits[l:path][0] : 0,
-          \ 'text': [s:Title(l:path, l:lines)] + (l:verse ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
+          \ 'line': get(get(l:hits, l:path, []), 0, 0),
+          \ 'text': [s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
   endfor
   if empty(l:items)
     call s:Warn(a:words ==# '' ? 'no notes in ' . l:dir : 'no note has "' . a:words . '"')
@@ -1649,7 +1657,7 @@ function! s:Notes(words) abort
     endif
     return
   endif
-  call sort(l:items, {a, b -> b.time - a.time})
+  call sort(l:items, l:ranked && !l:verse ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
   let s:origin = [bufnr('%'), line('.'), getline('.')]
   let l:title = (a:words ==# '' ? '' : '"' . a:words . '" · ')
         \ . 'Enter open · / find · n new · r rename · m move · h history · d delete · Space tick · t trash'

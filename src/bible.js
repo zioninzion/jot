@@ -1,6 +1,7 @@
 // Bible reference recognition + verse fetching.
 // Recovery Version comes from the local rcv.txt that the build copies in (rcv.mjs).
 // Without that file: api.lsm.org (needs a free app id + token), else bible-api.com.
+import { plain, prepare, rank } from './rank.js';
 
 // [full name, RV abbreviation, chapters, ...extra aliases]
 const BOOKS = [
@@ -204,22 +205,15 @@ function loadLocal() {
   }).catch(() => { local = null; return null; }));
 }
 
-// Search locally so a phrase never goes to a verse API.
+// Search locally so a phrase never goes to a verse API. Best first (see rank.js), then in the order of the Bible
 export async function searchVerseText(query, limit = 100) {
-  const normalize = (s) => s.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const phrase = normalize(query);
-  if (!phrase) return { error: 'Enter words to search for' };
+  if (!plain(query)) return { error: 'Enter words to search for' };
   const books = await loadLocal();
   if (!books) return { error: 'Verse search requires local rcv.txt' };
-  const verses = [];
-  for (const [book, rows] of books) {
-    for (const { cv, text } of rows) {
-      if (!normalize(text).includes(phrase)) continue;
-      if (verses.length === limit) return { verses, more: true };
-      verses.push({ ref: book + ' ' + cv, text });
-    }
-  }
-  return verses.length ? { verses } : { error: 'No matching verses' };
+  const all = [...books].flatMap(([book, rows]) => rows.map((row) => ({ book, row })));
+  const hits = rank(all, query, ({ row }) => (row.doc ||= prepare([], row.text)), true);
+  const verses = hits.slice(0, limit).map(({ item: { book, row } }) => ({ ref: book + ' ' + row.cv, text: row.text }));
+  return !hits.length ? { error: 'No matching verses' } : hits.length > limit ? { verses, more: true } : { verses };
 }
 
 const notes = new Map(); // book index -> promise of its footnotes

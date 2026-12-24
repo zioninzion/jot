@@ -14,6 +14,7 @@ import { showState } from './vimstate.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
+import { bestLine, prepare, rank } from './rank.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -454,21 +455,21 @@ async function notesPalette(initial = '') {
   await saveNow();
   let notes = (await all('notes')).sort((a, b) => b.updated - a.updated);
   let armed = null;
+  const docs = new Map(); // note -> what is searched
   const p = palette({
     placeholder: 'Open note…  (Enter open · Ctrl-N new · Ctrl-D delete)',
     initial,
     empty: 'no notes yet — just start typing',
     foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete',
     items: (q) => {
-      const ws = q.toLowerCase().split(/\s+/).filter(Boolean);
-      return notes
-        .filter((n) => { const s = n.text.toLowerCase(); return ws.every((w) => s.includes(w)); })
+      const found = q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
+      return found
         .slice(0, 200)
-        .map((n) => {
+        .map(({ item: n }) => {
           let snip = '';
-          if (ws.length) {
-            const i = n.text.toLowerCase().indexOf(ws[0]);
-            snip = escHtml(n.text.slice(Math.max(0, i - 30), i + 60).replace(/\s+/g, ' '));
+          if (q.trim()) {
+            const lines = n.text.split('\n'), line = (lines[bestLine(q, lines)] || '').trim(), i = line.toLowerCase().indexOf(q.trim().toLowerCase().split(/\s+/)[0]);
+            snip = escHtml(line.slice(Math.max(0, i - 30), Math.max(0, i) + 60));
           }
           return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${ago(n.updated)}${snip ? ' · …' + snip + '…' : ''}`, value: n };
         });

@@ -12,6 +12,8 @@ import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
 import { verseQuery, findVerse } from '../verse-search.mjs';
+import { bestLine, byTitle, parse, prepare, rank, score } from './rank.js';
+import { noteDoc } from '../note-search.mjs';
 
 const $ = (s) => document.querySelector(s);
 const say = (text) => { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { t.hidden = true; }, 3200); };
@@ -267,8 +269,9 @@ document.querySelector('.back').onclick = () => { if (history.state?.open) histo
 function drawList() { drawRows(); drawChosen(); }
 /** After a sync: not under a finger that is swiping or choosing */
 function drawSoon() { if (touching) setTimeout(drawSoon, 300); else if (!$('#home').hidden) drawList(); }
+const searched = new Map(); // path -> {text, doc: what is searched}
 function drawRows() {
-  const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
   drawFolders();
   if (folder === null) return drawBin();
   if (collection === 'Questions') return questions(q);
@@ -278,29 +281,30 @@ function drawRows() {
   for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
     if (folder && !inDir(n.path, folder) || loose && dirOf(n.path)) continue;
-    let hit = '';
+    let hit = '', good = 0;
     if (verse) { const at = findVerse(n.text, verse); if (!at.length) continue; hit = n.text.split('\n')[at[0] - 1].trim(); }
-    else if (words.length) {
-      const all = (n.path + '\n' + n.text).toLowerCase();
-      if (!words.every((w) => all.includes(w))) continue;
-      hit = n.text.split('\n').find((l) => l.toLowerCase().includes(words[0]))?.trim() || '';
+    else if (q) {
+      if (searched.get(n.path)?.text !== n.text) searched.set(n.path, { text: n.text, doc: noteDoc(n.path, n.text) });
+      if (!(good = score(want, searched.get(n.path).doc, true))) continue;
+      const lines = n.text.split('\n');
+      if (!byTitle(good)) hit = lines[bestLine(q, lines)]?.trim() || '';
     }
     const { title, who } = ed.titleOf(n.path, n.text);
     const subtitle = hit || n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== title && !/^speakers?:/i.test(l));
     const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
     const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
     const pinned = look.pins.includes(n.path);
-    rows.push(`<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
+    rows.push({ good, html: `<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
       <div class="doc-symbol${pinned ? ' pinned' : ''}">${icon(pinned ? 'pin' : isStudy(n.path) ? 'book' : 'note')}</div>
       <div class="excerpt"><b>${escHtml(title)}</b>${subtitle ? `<i>${escHtml(subtitle.slice(0,240))}</i>` : ''}<span>${escHtml(details)}</span>${n.dirty ? ' <em>waiting</em>' : ''}</div>
-      ${icon('chevron')}</div>`);
-
+      ${icon('chevron')}</div>` });
   }
+  rows.sort((a, b) => b.good - a.good); // found by words: the best first; else as they are
   if (collection && !rows.length && !q) {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
-  $('#list').innerHTML = (q || collection || loose ? '' : tree()) + (rows.join('') || `<div class="none">${q ? 'No note has that.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
+  $('#list').innerHTML = (q || collection || loose ? '' : tree()) + (rows.map((r) => r.html).join('') || `<div class="none">${q ? 'No note has that.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
 }
 $('#find').oninput = drawList;
 $('#list').onclick = (e) => {
@@ -1217,8 +1221,9 @@ function navigate(search = false) {
   const panel = sheet(search ? 'Find in note' : 'Jump to a point',
     '<input name="term" type="search" placeholder="Search this note" autocomplete="off"><div class="fields"></div><button type="button" data-close>Close</button>');
   const redraw = () => {
-    const q = panel.term.value.trim().toLowerCase();
-    const rows = q ? lines.flatMap((text,i) => text.toLowerCase().includes(q) ? [{ line: i+1, text }] : []) :
+    const q = panel.term.value.trim();
+    const rows = q ? rank(lines.map((text,i) => ({ line: i+1, text })), q, (l) => prepare([], l.text), true)
+      .sort((a,b) => Math.floor(b.score / 1e6) - Math.floor(a.score / 1e6) || a.item.line - b.item.line).map((r) => r.item) : // alike: from the top down
       [...list.map(p => ({ line:p.line, text:p.path + '  ' + p.text })), ...lines.flatMap((text,i) => /^#+\s/.test(text) ? [{ line:i+1, text }] : [])].sort((a,b) => a.line - b.line);
     panel.querySelector('.fields').innerHTML = rows.map(({line,text}) => `<button type="button" data-line="${line}">${escHtml(text)}</button>`).join('') || '<p>No matches</p>';
   };
@@ -1335,17 +1340,18 @@ holdRows($('#list'), {
 });
 
 function questions(q) {
-  const results = [];
+  const all = [];
   for (const n of notes.values()) {
     if (!isStudy(n.path)) continue;
-    const path = messageOf(n.path);
+    const path = messageOf(n.path), title = ed.titleOf(path, textOf(path)).title;
     for (const b of blocks(linesOf(n.path))) {
-      if (b.kind !== 'q' || b.body.join('').trim() || ![path,b.text].join(' ').toLowerCase().includes(q.toLowerCase())) continue;
+      if (b.kind !== 'q' || b.body.join('').trim()) continue;
       const attr = notes.has(path) ? `data-path="${escHtml(path)}" data-question="${b.line}"` : `data-path="${escHtml(n.path)}"`;
-      results.push(`<div class="row" ${attr}><b>${escHtml(b.text || b.label)}</b><span>${escHtml(ed.titleOf(path,textOf(path)).title)}</span></div>`);
+      all.push({ b, path, title, html: `<div class="row" ${attr}><b>${escHtml(b.text || b.label)}</b><span>${escHtml(title)}</span></div>` });
     }
   }
-  $('#list').innerHTML = results.join('') || '<div class="none">No unanswered questions here.</div>';
+  const results = q ? rank(all, q, ({ b, path, title }) => prepare(b.text, `${title}\n${path}`), true).map((r) => r.item) : all;
+  $('#list').innerHTML = results.map((r) => r.html).join('') || '<div class="none">No unanswered questions here.</div>';
 }
 
 function noteMenu(path) {

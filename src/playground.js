@@ -13,6 +13,8 @@ import { versesHtml } from './verses.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { points, places, blocks, overlay, resolve, linkText, studyOf, messageOf, isStudy, MARKER, SPEAKER, READING } from './study.js';
 import { noteRefs, rangesOf, parseQuery, tidyRefs, fetchVerses, searchVerseText } from './bible.js';
+import { rank } from './rank.js';
+import { noteDoc } from '../note-search.mjs';
 import * as edit from './edit.js';
 import { VERSES, HYMNS, SPEAKERS, QUOTES, COPIED, NOTES, THEMES, COLORS, SIZES, PLAY } from './practice.js';
 
@@ -598,11 +600,11 @@ function overlaps(path, ref) {
   const want = rangesOf(ref);
   return noteRefs(linesOf(path)).some((rs) => rs.some((r) => r.book === ref.book && rangesOf(r).some(([a, z]) => want.some(([b, y]) => a <= y && b <= z))));
 }
+const notesWith = (words) => (words.trim() ? rank(notePaths(), words, (p) => noteDoc(p, textOf(p)), true).map((r) => r.item) : notePaths());
 function notesList(words = '', ref) {
   version();
   ref ||= /[a-z].*\d/i.test(words) ? parseQuery(words) : null;
-  const want = words.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = notePaths().filter((p) => (ref ? overlaps(p, ref) : want.every((w) => (p + '\n' + textOf(p)).toLowerCase().includes(w))));
+  const found = ref ? notePaths().filter((p) => overlaps(p, ref)) : notesWith(words);
   if (!found.length) { say(`no note has “${words}”`); return words ? notesList() : undefined; }
   const again = () => notesList(words);
   const main = (it) => (files.has(messageOf(it.path)) ? messageOf(it.path) : it.path);
@@ -849,7 +851,7 @@ function shell(line) {
     case '': { const p = now().replace(/[/: ]/g, '-') + '.md'; if (!files.has(p)) create(p, ''); open(p); return 'a new note, open below'; }
     case 'app': return 'opens the Mac app (the first time, it is built)';
     case 'help': return 'jot [name]   jot ls [words]   jot last   jot folder   jot idea TEXT   jot ideas\njot find   jot trash   jot backup   jot import FILE [folder]   jot pdf NAME   jot html NAME   jot phone [off]';
-    case 'ls': { const ref = parseQuery(a), hit = notePaths().filter((p) => (ref ? overlaps(p, ref) : (p + textOf(p)).toLowerCase().includes(a.toLowerCase()))); return hit.length ? names(hit) : `no note has "${a}"`; }
+    case 'ls': { const ref = parseQuery(a), hit = ref ? notePaths().filter((p) => overlaps(p, ref)) : notesWith(a); return hit.length ? names(hit) : `no note has "${a}"`; }
     case 'last': open(notePaths().find((p) => p !== cur) || cur); return `opened ${cur}, below`;
     case 'folder': return `Finder shows: ${[...new Set(notePaths().map((p) => folderOf(p) || p))].join('   ')}`;
     case 'idea': if (!a) return 'type the idea after it: jot idea call Sam'; ideas.push(a); return 'added to ideas.md';

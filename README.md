@@ -162,7 +162,18 @@ A study note before the first point; @ End puts one after the last.
 
 **Backup.** Notes are versioned in a git repository inside the notes folder and copied to `iCloud Drive/jot`, every few minutes while you write and when you quit. The copy is one-way: read it on your phone, but edit on the Mac, or the next backup overwrites your changes. `history.bundle` there holds every version (`git clone history.bundle`). `JOT_BACKUP=` turns the copy off, or set it to another folder.
 
-To search the local Bible by phrase, try `:Verse in the beginning God created`. Search ignores case and punctuation and shows up to 100 matches in Bible order. Press Enter to insert the highlighted verse or Space to select several before pressing Enter.
+To search the local Bible by its words, try `:Verse in the beginning God created`. Search ignores case and punctuation and shows up to 100 matches. Press Enter to insert the highlighted verse or Space to select several before pressing Enter.
+
+**What a search shows first.** Notes, verses, hymns and quotes are all ordered the same way, here, on the web and on the phone:
+
+1. the title: exactly what you typed, then a title that begins with it, has it in one piece, or has all the words
+2. the exact words in the text
+3. all the words in one line
+4. all the words anywhere
+5. a word typed more than once, but found fewer times than that: `holy holy holy` puts what has it three times first
+6. letters inside other words (`race` in "grace"); not for hymns or for `Q`
+
+Whole words come before beginnings of words. Among equals, a text that begins with the words or has them much more often comes first, then the newest note or the order of the Bible. Your own quotes always come before the footnotes. The title of a quote is its source, and of a footnote the word it is on. Accents, apostrophes and punctuation do not matter.
 
 To insert verses and footnotes, put the cursor on or after a reference and press `Ctrl-L` (or `K` in normal mode), or run `:Verse Eph 1:7`. In the picker, verses start ticked; `j`/`k` move, `Space` ticks, `1`-`9` tick that footnote, `Enter` inserts, `Esc` cancels. If no footnote is ticked, a highlighted one is inserted.
 
@@ -170,7 +181,7 @@ To read the verses of a whole point, press `gb` on it: the preview writes them a
 
 Short references work too: `1:18`, `v. 4` and `vv. 10-12` belong to the book (and chapter) named last, in the same point or in the points before it. Notes and quotes under a point do not change what the next point refers to. If the wrong book opens, write it out once: `Rom. 3:19`.
 
-For Nee and Lee quotes, press `Q` (`Ctrl-Q` while typing) and type a few words. It searches your quote folder first, then the Recovery Version footnotes; start with `nee`, `lee` or `ls` (Life-study) to narrow it. In the results, `o` runs the search on ministrybooks.org instead, and `v` does so in the volumes you choose: `cwwl 1958`, `cwwn 38`, `romans`, or part of a title (`npm run volumes` updates the list). Copy a paragraph there and press `gQ`: it asks for the source, inserts the quote and saves it to the folder.
+For Nee and Lee quotes, press `Q` (`Ctrl-Q` while typing) and type a few words. It searches your quote folder first, then the Recovery Version footnotes, each with the best matches first; start with `nee`, `lee` or `ls` (Life-study) to narrow it. In the results, `o` runs the search on ministrybooks.org instead, and `v` does so in the volumes you choose: `cwwl 1958`, `cwwn 38`, `romans`, or part of a title (`npm run volumes` updates the list). Copy a paragraph there and press `gQ`: it asks for the source, inserts the quote and saves it to the folder.
 
 **Quotes to find later.** With no internet or no time, press `l` in the results (or in the list of volumes): the search goes into the note as a line, `Find: righteous judgment / lee; CWWL, 1958, vol. 1`. You can type such a line yourself; after the ` / ` come `nee`, `lee` or `ls` and any volumes (`cwwl 1958`, `romans`), separated by `;`. `gf`, or `jot find` in the shell, lists them from all notes. `Enter` goes to one and runs it on ministrybooks.org (`K` on the line does too, and `Q` searches your own quotes for it); copy the paragraph and press `gQ`, and the quote takes the line's place. The keys line shows how many are left. On the phone, **Find later** writes the line. They are left out of copies and PDFs.
 
@@ -178,7 +189,7 @@ The quote folder is `~/jot-quotes` (`$JOT_QUOTES`). `gQ` writes to `saved.md`; a
 
 `gd` puts the date and time at the top of the note; `Ctrl-T` while typing inserts them at the cursor (`g:jot_date` sets the format).
 
-`gs` asks for the speaker and `gh` for the hymns sung (`499`, `499 1159`, or words from the title). Both go at the top of the note, under a title or date, and leave the cursor where it was. While typing, `Ctrl-L` on a `Speaker:` or `Hymn:` line does the same for that line. `gR` writes the `Scripture Reading:` line below them, or changes it: `eph 1:3-6; rom 8:29` becomes `Eph. 1:3-6; Rom. 8:29`. That line stays in view when `gO` or `zN` hides the notes. When someone else takes over partway through, `gS` adds a `Speaker:` line with the time at the cursor. From there on, `gs` changes that speaker; above it, the earlier one. For a known speaker, initials are enough: `gs`, `rk`, `Enter`. A first or last name in lowercase works too, `rk, em` gives two speakers, `+em` adds one to those already there, and unknown initials ask for the full name once. Names are kept in `~/jot-notes/.speakers`, one per line; `Samuel Carter = sam` adds an acronym of your own. `Ctrl-L` or `K` on a finished `Hymn:` line shows the words, without chords and capo markings; there `o` opens the hymn in [atlcs.app](https://atlcs.app), as does a click on the line in the preview. `gh` searches titles first, then the words. They come from Songbase: `npm run songs`, then `npm run build`. They are kept in `data/`, which is gitignored, because many are copyrighted.
+`gs` asks for the speaker and `gh` for the hymns sung (`499`, `499 1159`, or words from the title). Both go at the top of the note, under a title or date, and leave the cursor where it was. While typing, `Ctrl-L` on a `Speaker:` or `Hymn:` line does the same for that line. `gR` writes the `Scripture Reading:` line below them, or changes it: `eph 1:3-6; rom 8:29` becomes `Eph. 1:3-6; Rom. 8:29`. That line stays in view when `gO` or `zN` hides the notes. When someone else takes over partway through, `gS` adds a `Speaker:` line with the time at the cursor. From there on, `gs` changes that speaker; above it, the earlier one. For a known speaker, initials are enough: `gs`, `rk`, `Enter`. A first or last name in lowercase works too, `rk, em` gives two speakers, `+em` adds one to those already there, and unknown initials ask for the full name once. Names are kept in `~/jot-notes/.speakers`, one per line; `Samuel Carter = sam` adds an acronym of your own. `Ctrl-L` or `K` on a finished `Hymn:` line shows the words, without chords and capo markings; there `o` opens the hymn in [atlcs.app](https://atlcs.app), as does a click on the line in the preview. `gh` searches the titles and the words. They come from Songbase: `npm run songs`, then `npm run build`. They are kept in `data/`, which is gitignored, because many are copyrighted.
 
 While typing an ordinary note under an outline point, press `Ctrl-D` to move just that paragraph to the left margin. Press it again to restore the usual indentation. The `< ` prefix is saved in the source and hidden in the preview and exports.
 
@@ -223,7 +234,7 @@ let g:jot_theme = 'light'      " optional, until you pick one with :theme; the o
 | **Verses** | References such as `Rom. 8:2; 10:4`, `1 Cor 15:45b` and `Jude 9` are detected and underlined. Hover a reference, press `K` or Cmd-click it to see the verses. In the popup, `i` inserts them below as a quote, `a` inserts inline, `y` copies. `:bible Eph 1:22-23` or `Space v` looks up any reference. |
 | **Quotes** | `Space q` / `Cmd-'` / `:quote` searches your quote library. Start the query with `wn`, `wl` or `ls` to filter to CWWN, CWWL or Life-study. `Enter` inserts a block quote with its citation, `Shift-Enter` inserts it inline, `Ctrl-O` opens the same search on ministrybooks.org. `Space a` / `:addquote` saves the visual selection (or the clipboard) as a quote, with source suggestions such as `CWWN, vol. 38` and `Life-study of Romans`. `:importbook` indexes `.txt` books you own, paragraph by paragraph. |
 | **Command line** | Works like bvim's `:` prompt. As you type, a faint completion appears, with recently used commands ranked first. Arguments complete too: `:font`, `:theme`, `:e <note title>`, `:bible <book>`. `Tab` / `Shift-Tab` cycle the inline matches, `→` accepts, and `Ctrl-F` / `Ctrl-B` step through all suggestions. `Enter` runs the command including its completion. Vim abbreviations such as `q`, `w`, `e`, `s` and `se` keep their meaning. `↑`/`Ctrl-P` and `↓`/`Ctrl-N` recall the last 100 distinct commands, kept across sessions. `Ctrl-W` deletes a word, `Ctrl-U` clears the line. |
-| **Notes** | `Space f` / `Cmd-P` / `:e` opens fuzzy search over all notes. `Space n` / `:enew` starts a new note. `:rmnote` deletes the current note. `:saveas` downloads it as `.md`. `:export` / `:import` back up or restore everything as JSON. |
+| **Notes** | `Space f` / `Cmd-P` / `:e` searches all notes, titles first. `Space n` / `:enew` starts a new note. `:rmnote` deletes the current note. `:saveas` downloads it as `.md`. `:export` / `:import` back up or restore everything as JSON. |
 
 ### Recovery Version text
 
@@ -255,7 +266,8 @@ vim/            Vim plugin (:JotPreview)
 library.mjs     quote search for the Vim picker
 hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
-find-notes.mjs  notes that mention a verse
+find-notes.mjs  notes that mention a verse or have the words (note-search.mjs: what is searched in one)
+src/rank.js     the order of what every search finds
 app/            the Mac app (bin/app builds and opens it; term.html, src/term.js: its terminal half; test.swift: scripted runs)
 share.mjs       formatted copy, HTML and PDF (print.mjs: the printed page, bin/pdf.mjs: both commands, fonts/)
 import.mjs      outline importer (bin/import.mjs: the command, pdf-rows.mjs: PDF, bin/ocr.swift: scans)

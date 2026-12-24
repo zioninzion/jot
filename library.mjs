@@ -3,8 +3,7 @@ import { readFile, readdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BOOK_ABBR } from './src/bible.js';
 import { authorOf } from './src/quotes.js';
-
-const plain = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+import { prepare, rank } from './src/rank.js';
 
 /** Blocks are separated by blank lines. A block ending in "— source" is a saved quote, one
  *  paragraph per line. Any other block is a paragraph of the book the file is named after. */
@@ -51,22 +50,11 @@ const loadFootnotes = (dist) => (footnotes ||= Promise.all(BOOK_ABBR.map(async (
 
 const WHO = [[/^(wn|nee|cwwn)$/, (q) => /watchman nee|cwwn/i.test(q.cite)], [/^(wl|lee|cwwl)$/, (q) => /witness lee|cwwl|life-?study/i.test(q.cite)], [/^(ls|life-?study)$/, (q) => /life-?study/i.test(q.cite)]];
 
-/** All words must appear (at the start of a word); exact phrases rank first. */
+/** All words must appear (at the start of a word). Your own quotes, then the footnotes, each best first as
+ *  src/rank.js has it. The title of a quote is where it is from, and that of a footnote the word it is on. */
 export async function searchLibrary(query, dir, dist, limit = 60) {
-  let words = plain(query).split(/\s+/).filter(Boolean);
-  const who = words.length > 1 && WHO.find(([re]) => re.test(words[0]));
-  if (who) words = words.slice(1);
-  if (!words.length) return [];
-  const phrase = words.join(' ');
-  const res = words.map((w) => new RegExp(`(?<![a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-  const hits = [];
-  for (const [own, list] of [[1, await library(dir)], [0, await loadFootnotes(dist)]]) {
-    for (const q of list) {
-      if (who && !who[1](q)) continue;
-      q.s ||= plain([q.word, ...q.paras, q.cite].filter(Boolean).join(' '));
-      if (!res.every((re) => re.test(q.s))) continue;
-      hits.push({ q, score: (own ? 4 : 0) + (q.s.includes(phrase) ? 2 : 0) + (q.word && plain(q.word) === phrase ? 1 : 0) });
-    }
-  }
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit).map(({ q }) => ({ paras: q.paras, cite: q.cite }));
+  const [first, ...rest] = query.trim().split(/\s+/), who = rest.length && WHO.find(([re]) => re.test(first.toLowerCase()));
+  const doc = (q) => (q.doc ||= q.word === undefined ? prepare(q.cite, q.paras.join('\n')) : prepare(q.word, [...q.paras, q.cite].join('\n')));
+  const find = (list) => rank(who ? list.filter(who[1]) : list, who ? rest.join(' ') : query, doc);
+  return [...find(await library(dir)), ...find(await loadFootnotes(dist))].slice(0, limit).map(({ item: q }) => ({ paras: q.paras, cite: q.cite }));
 }

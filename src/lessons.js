@@ -152,7 +152,7 @@ export const lessons = [
   },
   {
     id: 'phrase', title: 'Find a verse by its words',
-    intro: 'When you remember the wording but not the reference, search the local Bible. Results follow Bible order. The search ignores case and punctuation and shows up to 100 matches.',
+    intro: 'When you remember the wording but not the reference, search the local Bible. The exact words come first, then verses that have all of them. The search ignores case and punctuation and shows up to 100 matches.',
     start: 'NORMAL   I. Creation',
     steps: [
       [':Verse in the beginning', 'Type the search command in normal mode.', ':Verse in the beginning│'],
@@ -160,7 +160,7 @@ export const lessons = [
       ['Enter', 'Insert the highlighted verse.', 'I. Creation\n> Gen. 1:1 In the beginning …'],
     ],
     keys: [
-      [':Verse words', 'Use a continuous phrase. If nothing matches, shorten it. This needs the local rcv.txt Bible.'],
+      [':Verse words', 'The words can be in any order, and the beginning of a word is enough. Repeat a word (holy holy holy) for verses that have it that many times. This needs the local rcv.txt Bible.'],
       ['Space · j · Enter', 'Check a result, move down and check others, then insert the selected verses. With none checked, Enter takes the highlighted result.'],
       ['gl then /', 'Search your own notes instead. Enter a book and chapter or verse to find references in different forms.'],
     ],
@@ -236,7 +236,7 @@ export const lessons = [
       ['Enter', 'Open the highlighted note.', '# Romans\nI. The gospel'],
     ],
     keys: [
-      ['gl · :JotNotes', 'Open the list, or start filtered with :JotNotes grace. Move with j and k. Press / to search text or references, Enter to open.'],
+      ['gl · :JotNotes', 'Open the list, or start filtered with :JotNotes grace. Move with j and k. Press / to search text or references, Enter to open. Titles come first, then the exact words, then notes with all the words.'],
       ['gr', 'List notes mentioning the reference under your cursor.'],
       ['n · r · m', 'Create, rename or move to a folder. Tab completes folder names. A dot means the top folder.'],
       ['h · Enter · u', 'View earlier versions, restore a selected version and undo a restore.'],

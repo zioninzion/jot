@@ -1,6 +1,7 @@
 // Touch and keyboard helpers for the phone. Keep gestures off text selections and controls.
 import { render, escHtml } from './render.js';
 import { BOOK_ABBR } from './bible.js';
+import { prepare, rank } from './rank.js';
 
 export function gestures(el, { hold, swipe, double }) {
   let start, timer, last, suppress = 0;
@@ -230,33 +231,26 @@ export function previewAt(el, text, at) {
   el.scrollTop = row.offsetTop + row.offsetHeight * fraction - el.clientHeight * .55;
 }
 
+/** Best first (see rank.js); a match has its score, to go among those of other rows */
 export function quoteMatches(rows, query, limit = 60) {
-  const words = query.toLowerCase().trim().split(/\s+/);
-  const filter = words.length > 1 && ({ lee: /witness lee|cwwl|life-study/i, nee: /watchman nee|cwwn/i, ls: /life-study/i })[words[0]];
-  if (filter instanceof RegExp) words.shift();
-  const out = [];
-  for (const { cite, paras } of rows) {
-    if (filter instanceof RegExp && !filter.test(cite)) continue;
-    const text = paras.join(' '), all = (text + ' ' + cite).toLowerCase();
-    if (!words.every(w => all.includes(w))) continue;
-    out.push({ label: text, more: cite, value: [...paras, '— ' + cite] });
-    if (out.length >= limit) break;
-  }
-  return out;
+  const [first, ...rest] = query.trim().split(/\s+/);
+  const filter = rest.length && { lee: /witness lee|cwwl|life-study/i, nee: /watchman nee|cwwn/i, ls: /life-study/i }[first.toLowerCase()];
+  const found = rank(filter instanceof RegExp ? rows.filter((r) => filter.test(r.cite)) : rows, filter instanceof RegExp ? rest.join(' ') : query,
+    ({ word, cite, paras }) => (word === undefined ? prepare(cite, paras.join('\n')) : prepare(word, [...paras, cite].join('\n'))), true);
+  return found.slice(0, limit).map(({ item: { cite, paras }, score }) => ({ label: paras.join(' '), more: cite, value: [...paras, '— ' + cite], score }));
 }
 
-// Stream cached books one at a time. No need to keep all the footnotes in memory.
+/** The best matches in the cached footnotes. Books are read one at a time: no need to keep all of them in memory. */
 export async function offlineFootnotes(q, limit, current) {
-  const out = [];
+  let out = [];
   if (!('caches' in window) || limit <= 0) return out;
   for (const [i, book] of BOOK_ABBR.entries()) {
     if (!current()) break;
     const response = await caches.match('/notes/' + i + '.json');
     if (!response) continue;
     const rows = Object.entries(await response.json()).flatMap(([cv, notes]) =>
-      notes.map(([mark, , paras]) => ({ cite: 'Witness Lee, ' + book + ' ' + cv + ', note ' + mark, paras })));
-    out.push(...quoteMatches(rows, q, limit - out.length));
-    if (out.length >= limit) break;
+      notes.map(([mark, word, paras]) => ({ word: word || '', cite: 'Witness Lee, ' + book + ' ' + cv + ', note ' + mark, paras })));
+    out = [...out, ...quoteMatches(rows, q, limit)].sort((a, b) => b.score - a.score).slice(0, limit);
   }
   return out;
 }

@@ -3,7 +3,7 @@ import './glass.js';
 import { render, escHtml } from './render.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { placeCard, versesHtml } from './verses.js';
-import { align, selected } from './cursor.js';
+import { align, selected, unalign } from './cursor.js';
 import { parseQuery, fetchVerses } from './bible.js';
 import { hymnUrl } from '../hymn-search.mjs';
 
@@ -103,7 +103,7 @@ let marks = {}, insert = false, selection = null, cursorLine = 0;
 const caret = $('#caret');
 function drawCaret() {
   const el = doc.children[cursorLine - 1];
-  caret.hidden = !(marks.cursor && el && el.offsetParent);
+  caret.hidden = !((marks.cursor || placed) && el && el.offsetParent);
   if (caret.hidden) return;
   const { nodes, text } = textOf(el), line = source[cursorLine - 1] || '', at = text ? columnIn(line, align(line, text)) : 0;
   const box = el.getBoundingClientRect(), style = getComputedStyle(el), size = parseFloat(style.fontSize);
@@ -177,6 +177,43 @@ function markToc() {
   const box = $('#toc ol'), y = b.offsetTop - box.offsetTop;
   if (y < box.scrollTop + 20 || y + b.offsetHeight > box.scrollTop + box.clientHeight - 20) box.scrollTop = y - box.clientHeight * .4;
 }
+/* the Mac app: a click in the text moves Vim's cursor there, and a double-click also starts typing.
+   The keys go to Vim, and its cursor shows from the first click on */
+const app = window.webkit?.messageHandlers?.preview;
+let placed = false, still = 0, first = null;
+/** {line, column} under the pointer. on: the character there; otherwise the nearest gap between two */
+function placeAt(e, on) {
+  let el = e.target.closest('.ln');
+  if (!el) { // below the note: its end
+    el = e.target.closest('#doc, body, html') && [...doc.children].findLast((x) => x.offsetParent);
+    if (!el || e.clientY < el.getBoundingClientRect().bottom) return null;
+    return { line: [...doc.children].indexOf(el) + 1, column: [...source[[...doc.children].indexOf(el)]].length };
+  }
+  const line = [...doc.children].indexOf(el) + 1, src = source[line - 1] ?? '', { nodes, text } = textOf(el);
+  const hit = document.caretRangeFromPoint(e.clientX, e.clientY), n = nodes.indexOf(hit?.startContainer);
+  let at = n < 0 ? text.length : nodes.slice(0, n).reduce((sum, x) => sum + x.length, hit.startOffset);
+  const before = on && at && rangeIn(nodes, at - 1, at)?.getBoundingClientRect();
+  if (before && e.clientX < before.right && e.clientX >= before.left && e.clientY >= before.top && e.clientY <= before.bottom) at--;
+  return { line, column: unalign(src, text, at) };
+}
+const goTo = ({ line, column: at }, typing) => {
+  placed = true; still = line;
+  tell(`/goto?line=${line}&column=${at}${typing ? '&insert=1' : ''}`);
+  app.postMessage('focus');
+};
+if (app) document.addEventListener('click', (e) => {
+  if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !e.target.closest('#doc, body, html')) return;
+  if (e.target.closest('a, button, input, summary, .cm-ref, .vs, .st, #reading, #toc, #study, #pop')) { first = null; return; }
+  if (e.detail === 1) {
+    first = null;
+    if (!getSelection().isCollapsed) return; // text was selected, to copy it
+    const to = placeAt(e, !insert);
+    if (to) { first = placeAt(e, false); goTo(to, false); }
+  } else if (e.detail === 2 && first) {
+    getSelection().removeAllRanges(); // the word that a double-click selects
+    goTo(first, true);
+  }
+});
 const tell = (path) => fetch(path, { method: 'POST', headers: { 'x-jot': '1' } }).catch(() => {});
 window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
 $('#toc').addEventListener('click', (e) => {
@@ -197,8 +234,11 @@ function follow(line) {
     }
   }
   if (!el) return;
+  // a click is on a line in view: the page stays as it is until the cursor leaves it or something is typed
+  if (line !== still) still = 0;
   if (el !== current) { current?.classList.remove('cur'); el.classList.add('cur'); current = el; }
   markToc();
+  if (still) return;
   const r = el.getBoundingClientRect(), h = innerHeight;
   const bottom = el.querySelector('.vs, .st')?.getBoundingClientRect().top ?? r.bottom;
   if (bottom - r.top > h * 0.6) {
@@ -260,7 +300,7 @@ es.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.opts) { theme = m.opts; refresh(); }
   if (m.title !== undefined) document.title = m.title || 'jot';
-  if (m.lines) draw(m.lines);
+  if (m.lines) { still = 0; draw(m.lines); }
   if (m.study) study = m.study;
   if (m.toc !== undefined) { $('#toc').hidden = !m.toc; document.body.classList.toggle('toc', !!m.toc); refresh(); }
   if (m.lines || m.study) drawStudy();
@@ -268,7 +308,7 @@ es.onmessage = (e) => {
   if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
   if (m.folds) fold(m.folds);
   if (m.line) { column = m.column ?? 0; follow(m.line); column = m.column ?? 0; }
-  if (m.marks) marks = m.marks;
+  if (m.marks) { marks = m.marks; placed = false; }
   if (m.insert !== undefined) insert = !!m.insert;
   if (m.sel !== undefined) selection = m.sel || null;
   if (m.line) cursorLine = m.away ? 0 : m.line; // away: in the study note, which is not shown itself

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { align, selected } from './cursor.js';
+import { align, selected, unalign } from './cursor.js';
 import { render } from './render.js';
 
 const seen = (line) => render([line])[0].html.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
@@ -15,6 +15,16 @@ test('a source column finds its place in the rendered line', () => {
   ]) assert.equal(at(line, word), word, line);
   assert.equal(at('"Don\'t" say', "Don't"), 'Don’t');
   assert.deepEqual(align('', ''), [0]);
+});
+
+test('a click in the rendered line finds its source column', () => {
+  for (const [line, word] of [
+    ['I. Grace -- and **faith** in Eph. 1:7', 'faith'], ['I. Grace -- and **faith** in Eph. 1:7', 'Grace'], ['# The title', 'title'], ['    A. ==marked== words', 'marked'],
+    ['Note 1: text of it', 'text'], ['- an item', 'item'], ['> quoted', 'quoted'], ['see [the page](https://example.org/page) page two', 'two'], ['Find: grace / lee', 'grace'], ['déf🙂 word', 'word'],
+  ]) assert.equal(unalign(line, seen(line), seen(line).indexOf(word)), [...line.slice(0, line.indexOf(word))].length, line);
+  assert.equal(unalign('I. **Grace**', seen('I. **Grace**'), seen('I. **Grace**').length), 12);
+  assert.equal(unalign('    I. ', seen('    I. '), 99), 7);
+  assert.equal(unalign('    ', '', 0), 4);
 });
 
 test('selections by character, line and block', () => {

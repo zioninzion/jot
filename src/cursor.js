@@ -23,6 +23,15 @@ export function align(src, out) {
   return map;
 }
 
+/** The other way: the column in src, in characters, for an index in out. In front of hidden markup and the
+ *  text after it, the text; at the end of out, the end of src */
+export function unalign(src, out, at) {
+  const map = align(src, out);
+  let i = at >= out.length ? src.length : map.lastIndexOf(at);
+  if (i < 0) i = map.findIndex((j) => j > at);
+  return [...src.slice(0, i < 0 ? src.length : i)].length;
+}
+
 /** [[line, from, to]] of a selection {from: [line, column], to: [line, column], kind: v, V or b}; columns
  *  count characters, `to` is past the last one. The result has indexes into each line */
 export function selected({ from, to, kind }, lines) {

@@ -100,7 +100,7 @@ function! s:OnUrl(ch, url) abort
     elseif has_key(l:res, 'words')
       call s:OpenWords(l:res.words)
     elseif has_key(l:res, 'goto')
-      call s:GoLine(l:res.goto)
+      call s:GoLine(l:res.goto, get(l:res, 'column', -1), get(l:res, 'insert', 0))
     elseif has_key(l:res, 'toc')
       call s:ToggleSidebar()
     elseif has_key(l:res, 'reading')
@@ -666,9 +666,13 @@ command! JotSelection call s:ToggleMark('selection')
 cnoreabbrev <expr> cursor getcmdtype() ==# ':' && getcmdline() ==# 'cursor' ? 'JotCursor' : 'cursor'
 cnoreabbrev <expr> selection getcmdtype() ==# ':' && getcmdline() ==# 'selection' ? 'JotSelection' : 'selection'
 
-" A point was clicked there. The preview shows the message note, also from its study note
-function! s:GoLine(line) abort
+" A point was clicked there, or, in the Mac app, a character of the text; insert: start typing. The preview shows the message note, also from its study note
+function! s:GoLine(line, column, insert) abort
   if mode() !~# '^[ni]' || getcmdwintype() !=# ''
+    return
+  endif
+  " a list or a question is open: the keys would go to it
+  if a:insert && exists('*popup_list') && !empty(filter(popup_list(), 'has_key(popup_getoptions(v:val), "filter")'))
     return
   endif
   let l:path = expand('%:p')
@@ -687,9 +691,17 @@ function! s:GoLine(line) abort
     normal! m'
   endif
   call cursor(a:line, 1)
-  call cursor(0, indent('.') + 1)
-  if foldclosed('.') > 0 && foldclosed('.') < line('.')
+  let l:text = getline('.')
+  " a column counts characters; without one, the first that is not a space
+  call cursor(0, a:column < 0 ? indent('.') + 1 : len(strcharpart(l:text, 0, a:column)) + 1)
+  if foldclosed('.') > 0 && (a:insert || foldclosed('.') < line('.'))
     normal! zv
+  endif
+  if mode() ==# 'i'
+    " what is typed here is undone on its own
+    call feedkeys("\<C-G>u", 'n')
+  elseif a:insert
+    call feedkeys(a:column >= strchars(l:text) ? 'A' : 'i', 'n')
   endif
   call s:Queue()
   redraw

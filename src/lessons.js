@@ -285,7 +285,7 @@ export const lessons = [
   },
   {
     id: 'mac', title: 'Use the Mac window',
-    intro: 'Click the simulated controls below. macOS shortcuts act on real windows, so practice these by clicking. Inside Jot, clicks in the preview still leave typing with Vim.',
+    intro: 'Click the simulated controls below. macOS shortcuts act on real windows, so practice these by clicking. Inside Jot, a click in the preview moves Vim’s cursor to that word, and a double-click starts typing there.',
     start: 'Preview\n────────────────────\nVim   5 lines',
     steps: [
       ['@Drag divider', 'Give Vim more space. Jot remembers the height.', 'Preview\n──────────────\nVim   9 lines'],

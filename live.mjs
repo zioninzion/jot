@@ -31,11 +31,12 @@ const server = createServer(async (req, res) => {
     req.on('close', () => clients.delete(res));
     return;
   }
-  // the outline beside the note: a click moves Vim's cursor. The extra header keeps other web pages from asking
+  // the outline beside the note: a click moves Vim's cursor, as one in the note does in the Mac app. The extra header keeps other web pages from asking
   if (path === '/goto' || path === '/toc') {
     if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
-    const line = Number(new URL(req.url, 'http://x').searchParams.get('line'));
-    if (path === '/toc') console.log('{"toc":1}'); else if (Number.isInteger(line) && line > 0) console.log(JSON.stringify({ goto: line }));
+    const p = new URL(req.url, 'http://x').searchParams, line = Number(p.get('line')), column = Number(p.get('column') ?? NaN);
+    if (path === '/toc') console.log('{"toc":1}'); else if (Number.isInteger(line) && line > 0) 
+      console.log(JSON.stringify({ goto: line, ...(Number.isInteger(column) && column >= 0 && { column, insert: +(p.get('insert') === '1') }) }));
     res.writeHead(204); return res.end();
   }
   if (path === '/hymn') { // the link on a Hymn: line

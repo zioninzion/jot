@@ -111,6 +111,31 @@ export async function removeDir(d) {
   await rmdir(dir);
 }
 
+/** Makes a folder, and the ones it is in */
+export async function makeDir(d) {
+  if (!isDir(d)) throw new Error('not a folder name: ' + d);
+  const parts = d.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const p = parts.slice(0, i).join('/');
+    if (!await inside(p)) throw new Error('outside the notes folder: ' + p);
+    await mkdir(join(NOTES, p)).catch((e) => { if (e.code !== 'EEXIST') throw e; });
+  }
+}
+/** Moves or renames a folder with all that is in it. Returns false if it is not there. */
+export async function moveDir(from, to) {
+  if (!isDir(from) || !isDir(to) || (to + '/').startsWith(from + '/') && to !== from) throw new Error('not a folder name: ' + to);
+  if (from === to || !await there(join(NOTES, from))) return false;
+  if (!await inside(from)) throw new Error('outside the notes folder: ' + from);
+  // on a Mac, campus and Campus are the same folder
+  if (await there(join(NOTES, to)) && from.toLowerCase() !== to.toLowerCase()) throw new Error(`there is already a folder called ${to}`);
+  // Vim would go on writing to the old place
+  if ((await readdir(join(NOTES, from), { recursive: true })).some((f) => /^\..+\.sw[a-p]$/.test(basename(f)))) throw new Error(`a note in ${from} is open in Vim on the Mac; close it there first`);
+  if (dirname(to) !== '.') await makeDir(dirname(to));
+  if (!await inside(to)) throw new Error('outside the notes folder: ' + to);
+  await rename(join(NOTES, from), join(NOTES, to));
+  return true;
+}
+
 /** Moves a note, with its study note. Returns false if it is not there. */
 export async function move(from, to) {
   await check(from); await check(to);

@@ -54,7 +54,7 @@ const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, 
 const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, dirty, time}
 let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
-let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
+let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
 
 const textOf = (path) => notes.get(path)?.text ?? '';
 const linesOf = (path) => textOf(path).split('\n');
@@ -111,6 +111,7 @@ function apply(r, sent) {
     ops = ops.filter((x) => x !== o);
     if (!o || !error) continue;
     say(error[0].toUpperCase() + error.slice(1));
+    if (o.op === 'movedir') { relocate(Object.fromEntries(Object.entries(o.names).map(([a, b]) => [b, a]))); if (inDir(folder, o.to)) folder = o.path + folder.slice(o.to.length); }
     // back in the list; what was typed goes the usual way, beside the Mac's version
     for (const f of o.files || []) if (!notes.has(f.path)) { const n = { path: f.path, text: f.text ?? '', base: f.base, dirty: f.text !== undefined, time: Date.now() }; if (n.dirty) { notes.set(f.path, n); save('notes', { ...n }); } }
     redraw = true;
@@ -123,7 +124,7 @@ function apply(r, sent) {
   for (const { path: was, rev, copy, error } of r.results) {
     let path = was;
     for (const o of ops) {
-      if (o.op === 'move') path = o.names[path] || path;
+      if (o.names) path = o.names[path] || path;
       const f = o.files?.find((x) => x.path === path);
       if (f && !error && !copy) { f.base = rev; save('kv', ops, 'ops'); }
     }
@@ -188,7 +189,6 @@ function dress() {
   try { localStorage.setItem('jot-theme', JSON.stringify({ device: look.theme === '@device', theme: t.theme, bg })); } catch {} // for phone-theme.js
   statusBar(bg);
 }
-$('#readingStyle').onclick = $('#look').onclick = () => {
 /** iOS can miss a new color, above all while the app is in the background; a tag that goes and
     comes back a moment later makes it look again (a timer: frames stop while the app is hidden) */
 function statusBar(color) {
@@ -202,6 +202,7 @@ function statusBar(color) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) dress(); });
 addEventListener('pageshow', (e) => { if (e.persisted) dress(); });
+$('#readingStyle').onclick = $('#look').onclick = () => {
   const names = ['', '@device', ...Object.keys(themes.all)];
   sheet('Reading settings', `<div class="fields">
     ${[['size','Text size',14,30,1],['margin','Margins',4,48,2],['spacing','Line spacing',1.1,2.2,.05]].map(([key,label,min,max,step]) => `<label>${label} <output>${look[key]}</output><input type="range" data-style="${key}" min="${min}" max="${max}" step="${step}" value="${look[key]}"></label>`).join('')}
@@ -263,9 +264,10 @@ function drawRows() {
   if (collection === 'Questions') return questions(q);
   const rows = [];
   const time = n => collection === 'Recent' ? look.recent[n.path] : n.time;
-  for (const n of [...notes.values()].sort((a,b) => (time(b) || 0) - (time(a) || 0))) {
+  const byName = folder && look.byName.includes(folder);
+  for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
-    if (folder && !n.path.startsWith(folder + '/')) continue;
+    if (folder && !inDir(n.path, folder)) continue;
     let hit = '';
     if (verse) { const at = findVerse(n.text, verse); if (!at.length) continue; hit = n.text.split('\n')[at[0] - 1].trim(); }
     else if (words.length) {
@@ -276,7 +278,7 @@ function drawRows() {
     const { title, who } = ed.titleOf(n.path, n.text);
     const subtitle = hit || n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== title && !/^speakers?:/i.test(l));
     const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
-    const details = [date, dirOf(n.path), who].filter(Boolean).join('   ·   ');
+    const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
     const pinned = look.pins.includes(n.path);
     rows.push(`<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
       <div class="doc-symbol${pinned ? ' pinned' : ''}">${icon(pinned ? 'pin' : isStudy(n.path) ? 'book' : 'note')}</div>
@@ -288,9 +290,7 @@ function drawRows() {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
-  const bare = folder && !q && !rows.length && !folders().some((d) => d.startsWith(folder + '/'));
-  $('#list').innerHTML = rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. + Note starts one in this folder.' + (bare ? '<br><br><button type="button" id="rmdir">Remove this folder</button>' : '') : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`;
-  if (bare) $('#rmdir').onclick = () => { if (dirs.includes(folder)) queue({ op: 'rmdir', path: folder }); dirs = dirs.filter((d) => d !== folder); if (made === folder) made = ''; folder = ''; drawList(); };
+  $('#list').innerHTML = rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`;
 }
 $('#find').oninput = drawList;
 $('#list').onclick = (e) => { const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
@@ -424,12 +424,14 @@ $('#idea').onclick = () => {
 
 /* ── folders, moving, deleting and the trash ── */
 let folder = ''; // the one shown; '' = all notes, null = the trash
-let made = ''; // a new folder, which exists once there is a note in it
 const dirOf = (p) => p.split('/').slice(0, -1).join('/');
+const leaf = (d) => d.split('/').pop();
+const inDir = (p, d) => !!d && !!p && (p === d || p.startsWith(d + '/'));
 const folders = () => {
-  const out = new Set([...dirs, ...(made ? [made] : [])]);
+  const out = new Set();
+  for (const p of dirs) for (let d = p; d; d = dirOf(d)) out.add(d);
   for (const p of notes.keys()) for (let d = dirOf(p); d; d = dirOf(d)) out.add(d);
-  return [...out].sort((a, b) => a.localeCompare(b));
+  return [...out].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 };
 const folderName = (s) => s.split('/').map((x) => x.replace(/[\\:\x00-\x1f]/g, '').trim().replace(/^\.+/, '')).filter(Boolean).join('/');
 /** The trash as it will be once the Mac has done what waits here */
@@ -451,22 +453,100 @@ function drawFolders() {
     return `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}" data-view="${v}">${icon(['note','pin','clock','help'][i])}${v || 'Notes'}</button>`;
   }).join('');
   const all = folders(), n = trashed().length;
-  if (folder && !all.includes(folder)) folder = '';
-  $('#folders').innerHTML = [['', 'All'], ...all.map((d) => [d, d])].map(([d, t]) => `<button type="button" data-dir="${escHtml(d)}" class="${d === folder ? 'on' : ''}">${icon('folder')}${escHtml(t)}</button>`).join('')
-    + `<button type="button" data-new>${icon('addFolder')}Folder</button><button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`;
+  while (folder && !all.includes(folder)) folder = dirOf(folder);
+  // one level at a time: the way back, the open folder, and the ones in it
+  const chip = (d, t, sign, cls = '', label = '', n = 0) => `<button type="button" data-dir="${escHtml(d)}"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${escHtml(label)}"` : ''}>${sign}${`<span>${escHtml(t)}</span>`}${n ? `<small>${n}</small>` : ''}`;
+  const size = (d) => [...notes.keys()].filter((p) => inDir(p, d)).length, up = folder ? dirOf(folder) : '';
+  $('#folders').innerHTML = (folder ? chip(up, up ? leaf(up) : 'All', icon('back'), '', `Back to ${up || 'all notes'}`) + '</button>'
+      + chip(folder, leaf(folder), icon('folder'), 'on', `${folder}, folder menu`) + `${icon('settings')}</button>`
+    : chip('', 'All', icon('folder'), folder === '' ? 'on' : '') + '</button>')
+    + all.filter((d) => dirOf(d) === (folder || '')).map((d) => chip(d, leaf(d), icon('folder'), '', '', size(d)) + '</button>').join('')
+    + `<button type="button" data-new>${icon('addFolder')}Folder</button>`
+    + (folder ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
+  $('#find').placeholder = folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
 }
 $('#folders').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if ('new' in b.dataset) {
-    return newFolder((d) => { made = folder = d; drawList(); });
+    return addFolder(folder || '');
   }
+  if (folder && b.dataset.dir === folder) return folderMenu(folder);
   collection = '';
-  folder = 'trash' in b.dataset ? null : b.dataset.dir;
-  drawList(); $('#list').scrollTop = 0;
+  enter('trash' in b.dataset ? null : b.dataset.dir);
 };
-function newFolder(done) {
-  sheet('New folder', '<input name="d" placeholder="campus, or campus/fall" autocomplete="off" autocapitalize="off"><p>It is made when you put a note in it.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">OK</button></div>', (f) => {
+function enter(d) { doneChoosing(); folder = d; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+let press, pressed = 0;
+$('#folders').addEventListener('pointerdown', (e) => {
+  const d = e.target.closest('[data-dir]')?.dataset.dir, x = e.clientX;
+  clearTimeout(press?.t);
+  press = d && !(folder && d === dirOf(folder)) ? { x, t: setTimeout(() => { pressed = Date.now(); buzz(); folderMenu(d); }, 500) } : null;
+});
+$('#folders').addEventListener('pointermove', (e) => { if (press && Math.abs(e.clientX - press.x) > 8) clearTimeout(press.t); });
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) $('#folders').addEventListener(t, () => clearTimeout(press?.t));
+$('#folders').addEventListener('click', (e) => { if (Date.now() - pressed < 700) e.stopImmediatePropagation(); }, true);
+$('#folders').addEventListener('contextmenu', (e) => e.preventDefault());
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase(); // as the Mac's disk sees names
+function addFolder(parent) {
+  newFolder((name) => {
+    const d = (parent ? parent + '/' : '') + name, had = folders().find((x) => same(x, d));
+    if (d.length > 300) return say('Choose a shorter name');
+    if (!had) { dirs = [...dirs, d]; save('kv', dirs, 'dirs'); queue({ op: 'mkdir', path: d }); }
+    collection = ''; enter(had || d);
+    if (had) say('There is already a folder with that name');
+  }, parent);
+}
+function folderMenu(d) {
+  const byName = look.byName.includes(d);
+  menu(d, [
+    ['New folder inside', () => addFolder(d)],
+    ['Rename', () => renameFolder(d)],
+    ['Move into another folder', () => moveSheet([], (to) => moveFolder(d, (to ? to + '/' : '') + leaf(d)), d)],
+    [byName ? 'Sort by newest' : 'Sort by name', () => { look.byName = byName ? look.byName.filter((x) => x !== d) : [...look.byName, d]; prefs(); if (folder !== d) collection = ''; enter(d); }],
+    ['Move folder to Trash', () => trashFolder(d)],
+  ]);
+}
+function renameFolder(d) {
+  const panel = sheet('Rename folder', '<input name="d" autocomplete="off" autocapitalize="off"><div class="buttons"><button data-close type="button">Cancel</button><button class="main">Rename</button></div>', (f) => {
+    const name = folderName(f.d.value);
+    if (!name || name.includes('/')) { say('Enter a name without /'); return false; }
+    moveFolder(d, (dirOf(d) ? dirOf(d) + '/' : '') + name);
+  });
+  panel.d.value = leaf(d); panel.d.focus({ preventScroll: true }); panel.d.select();
+}
+/** A folder goes with all that is in it, on the Mac in one step */
+function moveFolder(from, to) {
+  if (from === to) return;
+  if (inDir(to, from)) return say('A folder cannot go into itself');
+  if (folders().some((x) => same(x, to) && !same(x, from))) return say('There is already a folder with that name there');
+  const at = (p) => to + p.slice(from.length), names = Object.fromEntries([...notes.keys()].filter((p) => inDir(p, from)).map((p) => [p, at(p)]));
+  if (Object.values(names).some((p) => p.length > 390) || to.length > 300) return say('Choose a shorter name');
+  relocate(names);
+  dirs = [...new Set([...dirs.map((x) => (inDir(x, from) ? at(x) : x)), to])]; save('kv', dirs, 'dirs');
+  look.byName = look.byName.map((x) => (inDir(x, from) ? at(x) : x)); prefs();
+  queue({ op: 'movedir', path: from, to, names });
+  if (inDir(folder, from)) folder = at(folder);
+  drawList();
+  say(dirOf(from) === dirOf(to) ? 'Renamed' : dirOf(to) ? `Moved into ${dirOf(to)}` : 'Moved out');
+}
+function trashFolder(d) {
+  const list = [...notes.keys()].filter((p) => inDir(p, d)), all = folders().filter((x) => inDir(x, d)), more = all.length - 1;
+  const go = () => {
+    messagesFirst(list).forEach((p) => { if (notes.has(p)) discard(p); });
+    // the innermost first; the Mac keeps a folder that has other files in it
+    for (const x of all.sort((a, b) => b.length - a.length)) queue({ op: 'rmdir', path: x });
+    dirs = dirs.filter((x) => !inDir(x, d)); save('kv', dirs, 'dirs');
+    look.byName = look.byName.filter((x) => !inDir(x, d)); prefs();
+    if (inDir(folder, d)) folder = dirOf(d);
+    drawList(); say(list.length ? `${count(list.length)} in the trash for 30 days` : 'Folder removed');
+  };
+  if (!list.length && !more) return go();
+  sheet(`Move “${leaf(d)}” to Trash?`, `<p>${count(list.length)}${more ? ` and ${more} folder${more === 1 ? '' : 's'} inside` : ''}. You can restore the notes from Trash for 30 days; each goes back to its folder.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Move to Trash</button></div>`, go);
+}
+/** Asks for a name */
+function newFolder(done, parent = '') {
+  sheet(parent ? `New folder in ${leaf(parent)}` : 'New folder', '<input name="d" placeholder="campus, or campus/fall" autocomplete="off" autocapitalize="off"><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">OK</button></div>', (f) => {
     const d = folderName(f.d.value);
     if (!d) return false;
     closeSheet(); done(d);
@@ -480,9 +560,10 @@ function queue(op) {
 const withStudy = (path) => [path, ...(isStudy(path) ? [] : [studyOf(path)])].filter((p) => notes.has(p));
 
 $('#more').onclick = () => noteMenu(open);
-function moveSheet(paths, move) {
-  const at = paths.every((p) => dirOf(p) === dirOf(paths[0])) ? dirOf(paths[0]) : null;
-  sheet('Move to', `<div class="fields">${['', ...folders()].map((d) => `<div class="pick${d === at ? ' on' : ''}" data-d="${escHtml(d)}">${d ? escHtml(d) : 'No folder'}</div>`).join('')}</div><div class="buttons"><button type="button" data-close>Cancel</button><button type="button" data-new>+ Folder</button></div>`);
+/** moving: a folder that moves itself, so it and the ones in it cannot be chosen */
+function moveSheet(paths, move, moving = '') {
+  const at = moving ? dirOf(moving) : paths.every((p) => dirOf(p) === dirOf(paths[0])) ? dirOf(paths[0]) : null;
+  sheet('Move to', `<div class="fields">${['', ...folders().filter((d) => !inDir(d, moving))].map((d) => `<div class="pick${d === at ? ' on' : ''}" data-d="${escHtml(d)}" style="margin-left:${d ? (d.split('/').length - 1) * 24 : 0}px">${d ? escHtml(leaf(d)) : moving ? 'Top level' : 'No folder'}</div>`).join('')}</div><div class="buttons"><button type="button" data-close>Cancel</button><button type="button" data-new>+ Folder</button></div>`);
   form.onclick = (e) => {
     const d = e.target.closest('[data-d]');
     if (d) { closeSheet(); move(d.dataset.d); }
@@ -497,17 +578,21 @@ function place(path, dir, name = path.split('/').pop()) {
   if (target.length > 390 || isStudy(target)) return 'Choose a shorter name without .study';
   if (notes.has(studyOf(target))) return 'That name already has a study note';
   if (files.some((p) => notes.has(to(p)))) return 'There is already a note with that name there';
-  const names = {};
-  for (const p of files) {
-    const n = { ...notes.get(p), path: to(p) };
-    names[p] = n.path;
+  const names = Object.fromEntries(files.map((p) => [p, to(p)]));
+  relocate(names);
+  queue({ op: 'move', path, to: to(path), names });
+}
+/** Gives notes other paths on the phone: {from: to} */
+function relocate(names) {
+  for (const [p, target] of Object.entries(names)) {
+    if (!notes.has(p)) continue;
+    const n = { ...notes.get(p), path: target };
     for (const map of [look.positions, look.recent, versions]) if (Object.hasOwn(map, p)) { map[n.path] = map[p]; delete map[p]; }
     look.pins = look.pins.map(x => x === p ? n.path : x);
     notes.delete(p); drop('notes', p);
     notes.set(n.path, n); save('notes', { ...n });
   }
-  queue({ op: 'move', path, to: to(path), names });
-  save('kv', versions, 'versions');
+  prefs(); save('kv', versions, 'versions');
 }
 function moveTo(path, dir, name = path.split('/').pop()) {
   const target = (dir ? dir + '/' : '') + name;
@@ -1017,8 +1102,8 @@ function menu(title, entries, cancel) {
     '</div><button type="button" data-close>Cancel</button>', undefined, cancel);
   for (const button of panel.querySelectorAll('[data-action]')) {
     const label = button.textContent;
-    const symbol = [['check','^Select'],['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
-    if (label === 'Move to Trash') button.classList.add('danger');
+    const symbol = [['check','^Select'],['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump|^Sort'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
+    if (/^Move.* to Trash$/.test(label)) button.classList.add('danger');
     if (symbol) button.insertAdjacentHTML('afterbegin', icon(symbol[0]));
   }
   panel.onclick = e => {

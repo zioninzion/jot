@@ -143,6 +143,8 @@ async function act({ op, path, to, files = [], id, ids = [] }) {
     for (const [i, f] of files.entries()) if (typeof f.text === 'string' && now[i] !== f.text) await write(f.path, f.text); // edits not sent before
     await trash.put(path);
   } else if (op === 'move') await trash.move(path, to);
+  else if (op === 'mkdir') await trash.makeDir(path);
+  else if (op === 'movedir') await trash.moveDir(path, to);
   else if (op === 'restore') await trash.restore(id);
   else if (op === 'rmdir') await trash.removeDir(path);
   else if (op === 'remove') for (const x of ids) await trash.remove(x);
@@ -186,6 +188,8 @@ async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
   for (const o of ops) {
     if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
     doneOps.push({ key: o.key, error: did.get(o.key) });
+    // the folder stayed where it was, and so do the notes changed in it
+    if (o.op === 'movedir' && did.get(o.key)) for (const c of changes) if (String(c.path).startsWith(o.to + '/')) c.path = o.path + c.path.slice(o.to.length);
   }
   for (const c of changes) results.push(await change(c).catch((e) => ({ path: c.path, error: e.message })));
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }

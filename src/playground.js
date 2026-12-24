@@ -817,6 +817,7 @@ function setup() {
   only('Cursor', 'In jot, this shows Vim’s cursor in the preview, or hides it.');
   only('Selection', 'In jot, this shows in the preview what is selected in Vim, or not.');
   only('Typing', 'In jot, this lists typing speed and time for each speaker. Practice is not counted.');
+  only('Abbrevs', 'In jot, this lists the words you typed out that have an abbreviation. Practice is not counted.');
   only('Unused', 'In jot, this lists the shortcuts you have not used yet. Practice is not counted.');
   action('gC', contents); ex('Outline', 'Outline', contents);
   action('zn', () => foldNotes(view, false, isStudy(cur) && BLOCK)); action('zN', () => foldNotes(view, true, isStudy(cur) && BLOCK));

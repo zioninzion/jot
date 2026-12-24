@@ -10,6 +10,7 @@
 "   :cursor        Vim's cursor in the preview, off or on (:JotCursor); :selection for the selection
 "   :typing        typing speed and time, by speaker (:JotTyping); :typing off stops counting
 "   :unused        shortcuts not used yet (:JotUnused)
+"   :abbrevs       words typed out that have an abbreviation (:JotAbbrevs)
 "   :sample        a throwaway sample note to try the keys on (:JotSample)
 "
 " Options (set in ~/.vimrc):
@@ -2481,6 +2482,168 @@ endfunction
 command! -nargs=? JotTyping call s:Typing(<q-args>)
 cnoreabbrev <expr> typing getcmdtype() ==# ':' && getcmdline() ==# 'typing' ? 'JotTyping' : 'typing'
 
+" ── words typed out that have an abbreviation ─────────────────────────────
+" Every word typed in full is counted in memory. Only at the end, or for :abbrevs, are they looked up
+" in the abbreviation file ($JOT_ABBREV or ~/.abbrev.vim), and only those with a shorter abbreviation
+" are kept: in .typed-out-MAC in the notes folder, one file for each Mac, so that syncing loses none.
+" :typing off stops this too.
+let s:words = {}
+" the word being typed: its line, first column, the column after it, and characters in a row not from the keyboard
+let s:word = {}
+let s:between = '[[:space:]—–/]'
+
+function! s:Word() abort
+  if !s:typing || !exists('*state') || !s:Wanted()
+    return
+  endif
+  let [l:line, l:col] = [line('.'), col('.')]
+  " Vim types what an abbreviation stands for by itself, after taking the abbreviation away
+  let l:auto = state('m') !=# ''
+  let l:w = s:word
+  let l:same = !empty(l:w) && l:w.buf == bufnr('%') && l:w.line == l:line && l:col > l:w.from && l:col <= l:w.end
+  if v:char =~# s:between
+    call s:WordEnd(l:col)
+    return
+  endif
+  if !l:same
+    let l:again = !empty(l:w) && l:w.line == l:line && l:col == l:w.from
+    if !l:again
+      call s:WordEnd()
+    endif
+    " joined to a word that was there already: not typed out
+    let l:whole = l:col == 1 || strcharpart(strpart(getline('.'), 0, l:col - 1), strchars(strpart(getline('.'), 0, l:col - 1)) - 1) =~# s:between
+    let s:word = {'buf': bufnr('%'), 'line': l:line, 'from': l:col, 'end': l:col, 'auto': 0, 'typed': l:whole && !(l:again && l:auto)}
+    let l:w = s:word
+  elseif l:auto && l:col < l:w.end
+    let l:w.typed = 0
+  endif
+  " one may be waiting while Vim looks whether a map begins there
+  let l:w.auto = l:auto ? l:w.auto + 1 : 0
+  if l:w.auto > 1
+    let l:w.typed = 0
+  endif
+  let l:w.end = l:col + len(v:char)
+endfunction
+
+" The word is read from the note, as corrected, up to a column when it ends in front of other text
+function! s:WordEnd(...) abort
+  let l:w = s:word
+  let s:word = {}
+  if empty(l:w) || !l:w.typed || l:w.buf != bufnr('%')
+    return
+  endif
+  let l:text = matchstr(strpart(getline(l:w.line), l:w.from - 1, a:0 ? max([0, a:1 - l:w.from]) : 99999), '^\%(' . s:between . '\@!.\)\+')
+  if strchars(l:text) > 1
+    let s:words[l:text] = get(s:words, l:text, 0) + 1
+  endif
+endfunction
+
+" {word: its shortest abbreviation}, for single words that it makes shorter
+function! s:Shorter() abort
+  let l:file = empty($JOT_ABBREV) ? expand('~/.abbrev.vim') : $JOT_ABBREV
+  let l:all = {}
+  for l:line in filereadable(l:file) ? readfile(l:file) : []
+    let l:p = split(l:line)
+    " a later line for the same abbreviation wins, as in Vim
+    if len(l:p) > 2 && l:p[0] =~# '^i\=\%(nore\)\=ab\a*$'
+      let l:all[l:p[1]] = len(l:p) == 3 ? l:p[2] : ''
+    endif
+  endfor
+  let l:out = {}
+  for [l:short, l:word] in items(l:all)
+    let l:n = strchars(l:short)
+    if l:n < strchars(l:word) && (!has_key(l:out, l:word) || l:n < strchars(l:out[l:word]) || (l:n == strchars(l:out[l:word]) && l:short <# l:out[l:word]))
+      let l:out[l:word] = l:short
+    endif
+  endfor
+  return l:out
+endfunction
+
+" Those of s:words that have an abbreviation: without the punctuation around them, else as they are
+function! s:TypedOut(shorter) abort
+  let l:out = {}
+  for [l:text, l:n] in items(s:words)
+    let l:bare = substitute(l:text, '^[[:punct:]“”‘’]\+\|[[:punct:]“”‘’…]\+$', '', 'g')
+    let l:word = has_key(a:shorter, l:bare) ? l:bare : has_key(a:shorter, l:text) ? l:text : ''
+    if l:word !=# ''
+      let l:out[l:word] = get(l:out, l:word, 0) + l:n
+    endif
+  endfor
+  return l:out
+endfunction
+
+function! s:ReadWords(file) abort
+  try
+    let l:got = json_decode(join(readfile(a:file), ''))
+    return type(l:got.words) == v:t_dict && type(l:got.since) == v:t_number ? l:got : {}
+  catch
+    return {}
+  endtry
+endfunction
+
+function! s:SaveWords(shorter) abort
+  let l:new = s:TypedOut(a:shorter)
+  let s:words = {}
+  if empty(l:new)
+    return
+  endif
+  let l:file = s:NotesDir() . '/.typed-out-' . substitute(hostname(), '\..*\|[^[:alnum:]-]', '', 'g')
+  let l:all = extend({'since': localtime(), 'words': {}}, s:ReadWords(l:file))
+  for [l:word, l:n] in items(l:new)
+    let l:all.words[l:word] = get(l:all.words, l:word, 0) + l:n
+  endfor
+  try
+    call writefile([json_encode(l:all)], l:file)
+  catch
+    call s:Warn('words typed out not saved: ' . v:exception)
+  endtry
+endfunction
+
+function! s:EndWords() abort
+  call s:WordEnd()
+  if !empty(s:words)
+    call s:SaveWords(s:Shorter())
+  endif
+endfunction
+
+function! s:Abbrevs() abort
+  call s:WordEnd()
+  let l:shorter = s:Shorter()
+  if empty(l:shorter)
+    call s:Warn('no abbreviations in ' . (empty($JOT_ABBREV) ? '~/.abbrev.vim' : $JOT_ABBREV))
+    return
+  endif
+  call s:SaveWords(l:shorter)
+  let [l:since, l:words] = [localtime(), {}]
+  for l:file in glob(s:NotesDir() . '/.typed-out-*', 1, 1)
+    let l:got = l:file =~# 'sync-conflict' ? {} : s:ReadWords(l:file)
+    if !empty(l:got)
+      let l:since = min([l:since, l:got.since])
+      for [l:word, l:n] in items(l:got.words)
+        let l:words[l:word] = get(l:words, l:word, 0) + l:n
+      endfor
+    endif
+  endfor
+  " one that has lost its abbreviation since is left out
+  let l:rows = map(filter(items(l:words), 'has_key(l:shorter, v:val[0])'),
+        \ '{"word": v:val[0], "short": l:shorter[v:val[0]], "n": v:val[1], "keys": v:val[1] * (strchars(v:val[0]) - strchars(l:shorter[v:val[0]]))}')
+  call sort(l:rows, {a, b -> a.n != b.n ? b.n - a.n : a.keys != b.keys ? b.keys - a.keys : a.word ># b.word ? 1 : -1})
+  if empty(l:rows)
+    let l:out = [s:typing ? 'No words typed out that have an abbreviation yet.' : 'Typing data is off; :typing on starts it.']
+  else
+    let l:sum = 0
+    for l:r in l:rows
+      let l:sum += l:r.keys
+    endfor
+    let l:out = ['TYPED OUT since ' . strftime('%-m/%-d/%Y', l:since) . '   ' . l:sum . ' keys more than their abbreviations', '  ' . s:Pad('Word', 24) . s:Pad('Type', 12) . s:Pad('Times', 8) . 'Keys']
+          \ + map(l:rows, '"  " . s:Pad(v:val.word, 24) . s:Pad(v:val.short, 12) . s:Pad(v:val.n, 8) . v:val.keys')
+  endif
+  call s:ShowText(l:out, ' abbreviations · j k scroll · Esc ')
+endfunction
+
+command! JotAbbrevs call s:Abbrevs()
+cnoreabbrev <expr> abbrevs getcmdtype() ==# ':' && getcmdline() ==# 'abbrevs' ? 'JotAbbrevs' : 'abbrevs'
+
 " ── which shortcuts are used ─────────────────────────────────────────────
 " Counted in memory, and added to .keys-used in the notes folder at the end. g? colors those not
 " used yet, and :unused lists them all. The names are those in s:help.
@@ -3282,7 +3445,8 @@ let s:help = [
       \ 'COMMANDS',
       \ '  :theme colors   :sample to try the keys   :keys the hint line',
       \ '  :cursor  :selection  shown in the preview, or not',
-      \ '  :typing  speed and time, by speaker   :unused  keys not used yet']
+      \ '  :typing  speed and time, by speaker   :unused  keys not used yet',
+      \ '  :abbrevs words typed out that have an abbreviation']
 
 let s:study_help = [
       \ 'STUDY NOTE',
@@ -3735,9 +3899,10 @@ augroup jot
   autocmd VimEnter * if get(g:, 'jot_notes', 0) | call timer_start(2000, function('s:LoadAgain'), {'repeat': -1}) | endif
   autocmd VimEnter * if get(g:, 'jot_list', 0) | call timer_start(0, {-> g:jot_list == 3 ? s:Finds() : g:jot_list == 2 ? s:Trash() : s:Notes($JOT_FIND)}) | endif
   autocmd VimEnter * call timer_start(300, {-> [s:CountFinds(), execute('redrawstatus')]})
-  autocmd VimLeavePre * call s:EndRun() | call s:SaveUsed() | call s:Backup() | call s:Stop()
+  autocmd VimLeavePre * call s:EndRun() | call s:EndWords() | call s:SaveUsed() | call s:Backup() | call s:Stop()
   if get(g:, 'jot_notes', 0)
-    autocmd InsertCharPre * call s:Typed()
+    autocmd InsertCharPre * call s:Typed() | call s:Word()
+    autocmd InsertLeave * call s:WordEnd()
     autocmd InsertEnter * if !empty(s:run) | let s:run.line = 0 | endif
   endif
 augroup END

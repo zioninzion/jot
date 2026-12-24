@@ -188,6 +188,8 @@ Press `gO` (capital O) to show only the outline in the preview, including nested
 
 **Typing data.** `:typing` shows when you began and ended, how long you typed and how fast (WPM), for each speaker in this note and in all notes. Text counts for the speaker whose `Speaker:` line is above it. Breaks over five minutes are left out of the time, and pauses over five seconds out of the typing time. Only numbers are kept, never the text, in `~/jot-notes/.typing`; it is written when the speaker or the note changes, after a break and at the end, so it takes no noticeable time or battery. `:typing off` stops it. Typing on the phone is not counted.
 
+**Abbreviations you do not use.** `:abbrevs` lists the words you typed out in Vim although your abbreviation file has a shorter way, with what to type instead, how often it happened and the extra keys. It looks at single words, with the same capitals. Only words that have an abbreviation are kept, with a number, in `~/jot-notes/.typed-out-` and the name of the Mac; `:typing off` stops this too.
+
 **Shortcuts you do not use.** `g?` shows in color the keys you have not used yet, and `:unused` lists them, then the others with how often you used them.
 
 Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.

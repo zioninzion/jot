@@ -111,6 +111,7 @@ export const lessons = [
       [':selection · :JotSelection', 'Show in the preview what is selected in Vim, or not.'],
       [':typing · :JotTyping', 'Typing speed and time in this note and in all notes, for each speaker. Counting is on until you type :typing off.'],
       [':unused · :JotUnused', 'The shortcuts you have not used yet, and how often you used the others. The list of keys, g?, has them in color.'],
+      [':abbrevs · :JotAbbrevs', 'Words you typed out although ~/.abbrev.vim has an abbreviation for them, what to type instead, and how often. :typing off stops this too.'],
       ['Aa', 'Adjust preview text size and side margins for the session. Choose “Use theme defaults” to reset both controls.'],
       [':JotStop · :JotPreview', 'Stop or start the live preview service. Verse and library lookups also use it.'],
     ],

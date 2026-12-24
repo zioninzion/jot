@@ -15,9 +15,10 @@ export function versesHtml(ref, r) {
 /** Puts the card beside a reference (r: its rectangle), on the side with room for it. It is as wide as its text
  *  size asks for, and never taller than that side: a longer one scrolls */
 export function placeCard(pop, r) {
-  const w = Math.min(Math.max(560, parseFloat(getComputedStyle(pop).fontSize) * 34), innerWidth - 24);
+  const room = document.documentElement.clientWidth; // beside the scrollbar, if it takes up space
+  const w = Math.min(Math.max(560, parseFloat(getComputedStyle(pop).fontSize) * 34), room - 24);
   pop.style.width = w + 'px';
-  pop.style.left = Math.max(12, Math.min(r.left, innerWidth - w - 12)) + 'px';
+  pop.style.left = Math.max(12, Math.min(r.left, room - w - 12)) + 'px';
   pop.style.maxHeight = 'none';
   const below = innerHeight - r.bottom - 20, above = r.top - 20, under = pop.offsetHeight <= below || below >= above;
   pop.style.maxHeight = Math.max(120, under ? below : above) + 'px';

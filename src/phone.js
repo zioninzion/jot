@@ -267,7 +267,7 @@ function drawRows() {
   const byName = folder && look.byName.includes(folder);
   for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
-    if (folder && !inDir(n.path, folder)) continue;
+    if (folder && !inDir(n.path, folder) || loose && dirOf(n.path)) continue;
     let hit = '';
     if (verse) { const at = findVerse(n.text, verse); if (!at.length) continue; hit = n.text.split('\n')[at[0] - 1].trim(); }
     else if (words.length) {
@@ -290,13 +290,14 @@ function drawRows() {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
-  $('#list').innerHTML = (q || collection ? '' : tree()) + (rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
+  $('#list').innerHTML = (q || collection || loose ? '' : tree()) + (rows.join('') || `<div class="none">${q ? 'No note has that.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
 }
 $('#find').oninput = drawList;
 $('#list').onclick = (e) => {
   const fold = e.target.closest('[data-fold]')?.dataset.fold, dir = e.target.closest('[data-dir]')?.dataset.dir;
   if (fold) { look.shut = look.shut.includes(fold) ? look.shut.filter((x) => x !== fold) : [...look.shut, fold]; prefs(); return drawList(); }
   if (dir) return enter(dir);
+  if (e.target.closest('[data-loose]')) return enter('', true);
   const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
   go(r.dataset.path);
   if (r.dataset.question) ask({ block: +r.dataset.question });
@@ -428,6 +429,7 @@ $('#idea').onclick = () => {
 
 /* ── folders, moving, deleting and the trash ── */
 let folder = ''; // the one shown; '' = all notes, null = the trash
+let loose = false; // with folder '': only the notes that are in none
 const dirOf = (p) => p.split('/').slice(0, -1).join('/');
 const leaf = (d) => d.split('/').pop();
 const inDir = (p, d) => !!d && !!p && (p === d || p.startsWith(d + '/'));
@@ -447,7 +449,7 @@ $('#views').onclick = e => {
   const tab = e.target.closest('[data-view]');
   if (!tab) return;
   buzz();
-  collection = tab.dataset.view; folder = ''; drawList(); $('#list').scrollTop = 0;
+  collection = tab.dataset.view; folder = ''; loose = false; drawList(); $('#list').scrollTop = 0;
 };
 function drawFolders() {
   const views = ['', 'Pinned', 'Recent', 'Questions'];
@@ -461,10 +463,11 @@ function drawFolders() {
   // the way to the open folder; the ones in it are in the list
   const chip = (d, on) => `<button type="button" data-dir="${escHtml(d)}"${on ? ' class="on"' : ''}${on && d ? ` aria-label="${escHtml(d)}, folder menu"` : ''}>${on || !d ? icon('folder') : ''}<span>${escHtml(d ? leaf(d) : 'All')}</span>${on && d ? icon('settings') : ''}</button>`;
   const way = ['', ...(folder || '').split('/').filter(Boolean).map((_, i, x) => x.slice(0, i + 1).join('/'))];
-  $('#folders').innerHTML = way.map((d) => chip(d, d === folder)).join(icon('chevron'))
+  $('#folders').innerHTML = way.map((d) => chip(d, d === folder && !loose)).join(icon('chevron'))
+    + (loose ? `${icon('chevron')}<button type="button" class="on" data-loose>${icon('note')}<span>Not in a folder</span></button>` : '')
     + `<button type="button" data-new>${icon('addFolder')}Folder</button>`
-    + (folder ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
-  $('#find').placeholder = folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
+    + (folder || loose ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
+  $('#find').placeholder = loose ? 'Search notes not in a folder' : folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
 }
 $('#folders').onclick = (e) => {
   const b = e.target.closest('button');
@@ -472,21 +475,23 @@ $('#folders').onclick = (e) => {
   if ('new' in b.dataset) {
     return addFolder(folder || '');
   }
+  if ('loose' in b.dataset) return;
   if (folder && b.dataset.dir === folder) return folderMenu(folder);
   collection = '';
   enter('trash' in b.dataset ? null : b.dataset.dir);
 };
-function enter(d) { doneChoosing(); folder = d; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+function enter(d, none = false) { doneChoosing(); folder = d; loose = none; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 /** The folders in the open one, and in those: indented, with a line down from each to what it holds */
 function tree() {
   const all = folders(), base = folder ? folder.split('/').length : 0, paths = [...notes.keys()];
   const rows = all.filter((d) => (!folder || inDir(d, folder) && d !== folder) && !look.shut.some((x) => x !== d && x !== folder && inDir(d, x) && !inDir(folder, x)));
   // a folder, then what is in it
   const key = (d) => d.split('/'), order = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].localeCompare(y[i], undefined, { numeric: true }) || (x[i] < y[i] ? -1 : 1); return x.length - y.length; };
+  const free = folder ? 0 : paths.filter((p) => !dirOf(p)).length;
   return rows.length ? `<div class="tree">${rows.sort(order).map((d) => {
     const deep = key(d).length - base - 1, more = all.some((x) => dirOf(x) === d), shut = look.shut.includes(d), n = paths.filter((p) => inDir(p, d)).length;
     return `<div class="dir">${'<i></i>'.repeat(deep)}${more ? `<button type="button" class="fold${shut ? '' : ' open'}" data-fold="${escHtml(d)}" aria-expanded="${!shut}" aria-label="Folders in ${escHtml(leaf(d))}">${icon('chevron')}</button>` : '<span class="fold"></span>'}<button type="button" class="name" data-dir="${escHtml(d)}">${icon('folder')}<b>${escHtml(leaf(d))}</b><small>${n || ''}</small></button></div>`;
-  }).join('')}</div>` : '';
+  }).join('')}${free ? `<div class="dir"><span class="fold"></span><button type="button" class="name" data-loose>${icon('note')}<b>Not in a folder</b><small>${free}</small></button></div>` : ''}</div>` : '';
 }
 // holding a folder opens its menu
 for (const el of [$('#folders'), $('#list')]) {
@@ -1545,7 +1550,7 @@ document.addEventListener('keydown', e => {
     '/':() => navigate(true), 'Cmd-f':() => navigate(true), i:edit, A:edit, 'Cmd-o':click('.back'), gl:click('.back'),
     go:study, gr:() => {
       if (!ref()) return say('Select a line with a reference');
-      collection = ''; folder = ''; $('#find').value = ref(); $('.back').click();
+      collection = ''; folder = ''; loose = false; $('#find').value = ref(); $('.back').click();
     },
     ga:() => visit('q'), gA:() => visit('s'), gy:() => shareSheet(open), 'g?':tutorial,
     gs:tool('Speaker'), gS:tool('Speaker'), gh:tool('Hymn'), gR:tool('Reading'), gn:tool('Note ¹'), gd:tool('Date'), Q:tool('Quote'),

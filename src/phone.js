@@ -54,7 +54,7 @@ const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, 
 const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, dirty, time}
 let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
-let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
+let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
 
 const textOf = (path) => notes.get(path)?.text ?? '';
 const linesOf = (path) => textOf(path).split('\n');
@@ -290,10 +290,14 @@ function drawRows() {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
-  $('#list').innerHTML = rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`;
+  $('#list').innerHTML = (q || collection ? '' : tree()) + (rows.join('') || `<div class="none">${q ? 'No note has that.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
 }
 $('#find').oninput = drawList;
-$('#list').onclick = (e) => { const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
+$('#list').onclick = (e) => {
+  const fold = e.target.closest('[data-fold]')?.dataset.fold, dir = e.target.closest('[data-dir]')?.dataset.dir;
+  if (fold) { look.shut = look.shut.includes(fold) ? look.shut.filter((x) => x !== fold) : [...look.shut, fold]; prefs(); return drawList(); }
+  if (dir) return enter(dir);
+  const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
   go(r.dataset.path);
   if (r.dataset.question) ask({ block: +r.dataset.question });
 } };
@@ -454,13 +458,10 @@ function drawFolders() {
   }).join('');
   const all = folders(), n = trashed().length;
   while (folder && !all.includes(folder)) folder = dirOf(folder);
-  // one level at a time: the way back, the open folder, and the ones in it
-  const chip = (d, t, sign, cls = '', label = '', n = 0) => `<button type="button" data-dir="${escHtml(d)}"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${escHtml(label)}"` : ''}>${sign}${`<span>${escHtml(t)}</span>`}${n ? `<small>${n}</small>` : ''}`;
-  const size = (d) => [...notes.keys()].filter((p) => inDir(p, d)).length, up = folder ? dirOf(folder) : '';
-  $('#folders').innerHTML = (folder ? chip(up, up ? leaf(up) : 'All', icon('back'), '', `Back to ${up || 'all notes'}`) + '</button>'
-      + chip(folder, leaf(folder), icon('folder'), 'on', `${folder}, folder menu`) + `${icon('settings')}</button>`
-    : chip('', 'All', icon('folder'), folder === '' ? 'on' : '') + '</button>')
-    + all.filter((d) => dirOf(d) === (folder || '')).map((d) => chip(d, leaf(d), icon('folder'), '', '', size(d)) + '</button>').join('')
+  // the way to the open folder; the ones in it are in the list
+  const chip = (d, on) => `<button type="button" data-dir="${escHtml(d)}"${on ? ' class="on"' : ''}${on && d ? ` aria-label="${escHtml(d)}, folder menu"` : ''}>${on || !d ? icon('folder') : ''}<span>${escHtml(d ? leaf(d) : 'All')}</span>${on && d ? icon('settings') : ''}</button>`;
+  const way = ['', ...(folder || '').split('/').filter(Boolean).map((_, i, x) => x.slice(0, i + 1).join('/'))];
+  $('#folders').innerHTML = way.map((d) => chip(d, d === folder)).join(icon('chevron'))
     + `<button type="button" data-new>${icon('addFolder')}Folder</button>`
     + (folder ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
   $('#find').placeholder = folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
@@ -476,16 +477,30 @@ $('#folders').onclick = (e) => {
   enter('trash' in b.dataset ? null : b.dataset.dir);
 };
 function enter(d) { doneChoosing(); folder = d; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
-let press, pressed = 0;
-$('#folders').addEventListener('pointerdown', (e) => {
-  const d = e.target.closest('[data-dir]')?.dataset.dir, x = e.clientX;
-  clearTimeout(press?.t);
-  press = d && !(folder && d === dirOf(folder)) ? { x, t: setTimeout(() => { pressed = Date.now(); buzz(); folderMenu(d); }, 500) } : null;
-});
-$('#folders').addEventListener('pointermove', (e) => { if (press && Math.abs(e.clientX - press.x) > 8) clearTimeout(press.t); });
-for (const t of ['pointerup', 'pointercancel', 'pointerleave']) $('#folders').addEventListener(t, () => clearTimeout(press?.t));
-$('#folders').addEventListener('click', (e) => { if (Date.now() - pressed < 700) e.stopImmediatePropagation(); }, true);
-$('#folders').addEventListener('contextmenu', (e) => e.preventDefault());
+/** The folders in the open one, and in those: indented, with a line down from each to what it holds */
+function tree() {
+  const all = folders(), base = folder ? folder.split('/').length : 0, paths = [...notes.keys()];
+  const rows = all.filter((d) => (!folder || inDir(d, folder) && d !== folder) && !look.shut.some((x) => x !== d && x !== folder && inDir(d, x) && !inDir(folder, x)));
+  // a folder, then what is in it
+  const key = (d) => d.split('/'), order = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].localeCompare(y[i], undefined, { numeric: true }) || (x[i] < y[i] ? -1 : 1); return x.length - y.length; };
+  return rows.length ? `<div class="tree">${rows.sort(order).map((d) => {
+    const deep = key(d).length - base - 1, more = all.some((x) => dirOf(x) === d), shut = look.shut.includes(d), n = paths.filter((p) => inDir(p, d)).length;
+    return `<div class="dir">${'<i></i>'.repeat(deep)}${more ? `<button type="button" class="fold${shut ? '' : ' open'}" data-fold="${escHtml(d)}" aria-expanded="${!shut}" aria-label="Folders in ${escHtml(leaf(d))}">${icon('chevron')}</button>` : '<span class="fold"></span>'}<button type="button" class="name" data-dir="${escHtml(d)}">${icon('folder')}<b>${escHtml(leaf(d))}</b><small>${n || ''}</small></button></div>`;
+  }).join('')}</div>` : '';
+}
+// holding a folder opens its menu
+for (const el of [$('#folders'), $('#list')]) {
+  let press, pressed = 0;
+  el.addEventListener('pointerdown', (e) => {
+    const d = e.target.closest('[data-dir]')?.dataset.dir;
+    clearTimeout(press?.t);
+    press = d ? { x: e.clientX, y: e.clientY, t: setTimeout(() => { pressed = Date.now(); buzz(); folderMenu(d); }, 500) } : null;
+  });
+  el.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) clearTimeout(press.t); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, () => clearTimeout(press?.t));
+  el.addEventListener('click', (e) => { if (Date.now() - pressed < 700) e.stopImmediatePropagation(); }, true);
+  el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-dir]')) e.preventDefault(); });
+}
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase(); // as the Mac's disk sees names
 function addFolder(parent) {
@@ -524,7 +539,8 @@ function moveFolder(from, to) {
   if (Object.values(names).some((p) => p.length > 390) || to.length > 300) return say('Choose a shorter name');
   relocate(names);
   dirs = [...new Set([...dirs.map((x) => (inDir(x, from) ? at(x) : x)), to])]; save('kv', dirs, 'dirs');
-  look.byName = look.byName.map((x) => (inDir(x, from) ? at(x) : x)); prefs();
+  for (const k of ['byName', 'shut']) look[k] = look[k].map((x) => (inDir(x, from) ? at(x) : x));
+  prefs();
   queue({ op: 'movedir', path: from, to, names });
   if (inDir(folder, from)) folder = at(folder);
   drawList();
@@ -537,7 +553,8 @@ function trashFolder(d) {
     // the innermost first; the Mac keeps a folder that has other files in it
     for (const x of all.sort((a, b) => b.length - a.length)) queue({ op: 'rmdir', path: x });
     dirs = dirs.filter((x) => !inDir(x, d)); save('kv', dirs, 'dirs');
-    look.byName = look.byName.filter((x) => !inDir(x, d)); prefs();
+    for (const k of ['byName', 'shut']) look[k] = look[k].filter((x) => !inDir(x, d));
+    prefs();
     if (inDir(folder, d)) folder = dirOf(d);
     drawList(); say(list.length ? `${count(list.length)} in the trash for 30 days` : 'Folder removed');
   };

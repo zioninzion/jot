@@ -184,9 +184,24 @@ function dress() {
   document.body.style.setProperty('--margin', look.margin + 'px');
   document.body.style.setProperty('--lh', look.spacing);
   document.body.style.setProperty('--size', look.size + 'px');
-  document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+  const bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+  try { localStorage.setItem('jot-theme', JSON.stringify({ device: look.theme === '@device', theme: t.theme, bg })); } catch {} // for phone-theme.js
+  statusBar(bg);
 }
 $('#readingStyle').onclick = $('#look').onclick = () => {
+/** iOS can miss a new color, above all while the app is in the background; a tag that goes and
+    comes back a moment later makes it look again (a timer: frames stop while the app is hidden) */
+function statusBar(color) {
+  document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove());
+  clearTimeout(statusBar.t);
+  statusBar.t = setTimeout(() => {
+    const m = document.createElement('meta');
+    m.name = 'theme-color'; m.content = color;
+    document.head.append(m);
+  }, 50);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) dress(); });
+addEventListener('pageshow', (e) => { if (e.persisted) dress(); });
   const names = ['', '@device', ...Object.keys(themes.all)];
   sheet('Reading settings', `<div class="fields">
     ${[['size','Text size',14,30,1],['margin','Margins',4,48,2],['spacing','Line spacing',1.1,2.2,.05]].map(([key,label,min,max,step]) => `<label>${label} <output>${look[key]}</output><input type="range" data-style="${key}" min="${min}" max="${max}" step="${step}" value="${look[key]}"></label>`).join('')}

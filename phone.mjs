@@ -215,7 +215,7 @@ async function shell() {
       if (await stat(join(DIST, name)).catch(() => null)) found.add(name);
     }
   }
-  return [...found, 'phone.webmanifest', 'phone-icon.png'];
+  return [...found, 'phone-theme.js', 'phone.webmanifest', 'phone-icon.png'];
 }
 async function worker() {
   const app = await shell(), data = ['rcv.txt', 'hymns.json', ...Array.from({ length: 66 }, (_, i) => `notes/${i}.json`)];
@@ -256,7 +256,7 @@ const server = createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return answer(405, 'no');
     if (path === '/sw.js') return answer(200, await worker(), TYPES['.js']);
     const name = path === '/' ? 'phone.html' : path.slice(1);
-    if (!/^(phone\.html|phone\.webmanifest|phone-icon\.png|rcv\.txt|hymns\.json|notes\/\d+\.json|assets\/[\w-]+\.(js|css))$/.test(name)) return answer(404, 'not found');
+    if (!/^(phone\.html|phone-theme\.js|phone\.webmanifest|phone-icon\.png|rcv\.txt|hymns\.json|notes\/\d+\.json|assets\/[\w-]+\.(js|css))$/.test(name)) return answer(404, 'not found');
     const f = await file(name);
     answer(200, f.body, TYPES[extname(name)], {
       ...(extname(name) === '.png' ? {} : { 'Content-Encoding': 'gzip' }),

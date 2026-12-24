@@ -9,6 +9,7 @@
 "   :JotTrash      deleted notes, kept for 30 days (t in that list)
 "   :cursor        Vim's cursor in the preview, off or on (:JotCursor); :selection for the selection
 "   :typing        typing speed and time, by speaker (:JotTyping); :typing off stops counting
+"   :typing report speed and corrections by week, slow letter pairs, pauses, abbreviations, shortcuts
 "   :unused        shortcuts not used yet (:JotUnused)
 "   :abbrevs       words typed out that have an abbreviation (:JotAbbrevs); :abbrevs off: do not show it under them
 "   :sample        a throwaway sample note to try the keys on (:JotSample)
@@ -2303,7 +2304,8 @@ endfunction
 " ── typing: how much, how fast and under which speaker ───────────────────
 " Each character only adds to s:run, in memory. A run ends when the note or the speaker changes,
 " after five minutes without typing, and at the end; then it is one line in .typing in the notes folder:
-" began, last (both in epoch seconds), seconds spent typing, characters that stayed, speaker, note.
+" began, last (both in epoch seconds), seconds spent typing, characters that stayed, speaker, note,
+" characters typed by hand (not by an abbreviation), corrections. The last two are missing in old lines.
 " Pauses over five seconds are not typing time. :typing shows it, :typing off stops it.
 let s:run = {}
 let s:pause = 5.0
@@ -2324,6 +2326,7 @@ function! s:Typed() abort
   endif
   let l:gap = l:now - s:run.at
   let s:run.active += l:gap <= s:pause ? l:gap : 0
+  call s:Hand(l:gap)
   let s:run.at = l:now
   let s:run.last = localtime()
   " what was taken away since the last character counts back: a correction, or the letters of an abbreviation
@@ -2334,7 +2337,129 @@ endfunction
 
 function! s:NewRun() abort
   let s:run = {'buf': bufnr('%'), 'note': expand('%:p'), 'line': 0, 'speaker': '', 'length': 0, 'began': localtime(), 'last': localtime(),
-        \ 'at': reltimefloat(reltime()), 'active': 0.0, 'chars': 0}
+        \ 'at': reltimefloat(reltime()), 'active': 0.0, 'chars': 0, 'hand': 0, 'fixes': 0, 'before': '', 'byhand': 0, 'redo': '', 'trigger': ''}
+endfunction
+
+" What the fingers did, for :typing report. Only sums are kept: for two letters in a row, how often,
+" the milliseconds between them, and how often the second one had to be typed again; and pauses by length.
+" A correction is text taken away right before the cursor and typed on from there.
+let s:pause_ends = [0.2, 0.5, 1, 2, 5, 30, 300]
+let s:skill = {'pairs': {}, 'pauses': [0, 0, 0, 0, 0, 0, 0], 'used': 0, 'missed': 0, 'keys': {}}
+let s:no_skill = deepcopy(s:skill)
+function! s:Hand(gap) abort
+  let l:r = s:run
+  let l:text = strpart(getline('.'), 0, col('.') - 1)
+  " what an abbreviation stands for is typed by Vim
+  if state('m') !=# ''
+    let l:n = len(l:text)
+    if l:r.byhand && l:n < len(l:r.before) - 1 && strpart(l:r.before, 0, l:n) ==# l:text
+      let s:skill.used += 1
+      let l:r.trigger = strcharpart(l:r.before, strchars(l:r.before) - 1)
+    endif
+    let [l:r.before, l:r.byhand, l:r.redo] = [l:text . v:char, 0, '']
+    return
+  endif
+  " the key that set off an abbreviation comes before what it stands for, and once more after it
+  let l:twice = l:r.trigger ==# v:char && a:gap < 0.02
+  let l:r.trigger = ''
+  if l:twice
+    let l:r.before = l:text . v:char
+    return
+  endif
+  if l:r.hand
+    let l:i = 0
+    while l:i < 6 && a:gap > s:pause_ends[l:i]
+      let l:i += 1
+    endwhile
+    let s:skill.pauses[l:i] += 1
+  endif
+  let l:r.hand += 1
+  let l:on = l:text ==# l:r.before
+  if !l:on
+    let l:n = len(l:text)
+    let l:r.redo = l:r.byhand && l:n < len(l:r.before) && strpart(l:r.before, 0, l:n) ==# l:text ? strpart(l:r.before, l:n) : ''
+    let l:r.fixes += l:r.redo !=# ''
+  endif
+  let l:pair = tolower(l:text[-1:] . v:char)
+  let l:letters = l:pair =~# '^[a-z][a-z]$'
+  if l:letters && l:on && l:r.byhand && a:gap <= 1
+    let l:p = s:Pair(l:pair)
+    let l:p[0] += 1
+    let l:p[1] += float2nr(a:gap * 1000)
+  endif
+  if l:r.redo !=# ''
+    " letters typed again as they were are not the mistake; the first other one is
+    if stridx(l:r.redo, v:char) == 0
+      let l:r.redo = l:r.redo[len(v:char):]
+    else
+      let l:r.redo = ''
+      if l:letters
+        let l:p = s:Pair(l:pair)
+        let l:p[2] += 1
+      endif
+    endif
+  endif
+  let [l:r.before, l:r.byhand] = [l:text . v:char, 1]
+endfunction
+
+function! s:Pair(pair) abort
+  if !has_key(s:skill.pairs, a:pair)
+    let s:skill.pairs[a:pair] = [0, 0, 0]
+  endif
+  return s:skill.pairs[a:pair]
+endfunction
+
+" Added to .typing-data-MAC-MONTH in the notes folder, one file for each Mac, so that syncing loses none:
+" {pairs: {th: [times, milliseconds, typed again]}, days: {date: {pauses, used, missed, keys}}}
+function! s:SaveSkill(time) abort
+  if s:skill == s:no_skill
+    return
+  endif
+  let l:new = s:skill
+  let s:skill = deepcopy(s:no_skill)
+  let l:file = s:NotesDir() . '/.typing-data-' . s:Mac() . strftime('-%Y-%m', a:time)
+  try
+    let l:all = s:ReadSkill(l:file)
+    if empty(l:all) && filereadable(l:file)
+      call rename(l:file, l:file . '-unreadable')
+    endif
+    let l:all = extend({'pairs': {}, 'days': {}}, l:all)
+    for [l:pair, l:p] in items(l:new.pairs)
+      let l:all.pairs[l:pair] = s:Sum(get(l:all.pairs, l:pair, [0, 0, 0]), l:p)
+    endfor
+    let l:date = strftime('%Y-%m-%d', a:time)
+    let l:day = extend({'pauses': [0, 0, 0, 0, 0, 0, 0], 'used': 0, 'missed': 0, 'keys': {}}, get(l:all.days, l:date, {}))
+    let l:day.pauses = s:Sum(l:day.pauses, l:new.pauses)
+    let l:day.used += l:new.used
+    let l:day.missed += l:new.missed
+    for [l:name, l:n] in items(l:new.keys)
+      let l:day.keys[l:name] = get(l:day.keys, l:name, 0) + l:n
+    endfor
+    let l:all.days[l:date] = l:day
+    " in one step, so that a crash cannot leave half a file
+    let l:part = l:file . '~'
+    call writefile([json_encode(l:all)], l:part)
+    call rename(l:part, l:file)
+  catch
+    call s:Warn('typing data not saved: ' . v:exception)
+  endtry
+endfunction
+
+function! s:Mac() abort
+  return substitute(hostname(), '\..*\|[^[:alnum:]-]', '', 'g')
+endfunction
+
+function! s:Sum(a, b) abort
+  return map(copy(a:a), 'v:val + a:b[v:key]')
+endfunction
+
+function! s:ReadSkill(file) abort
+  try
+    let l:got = json_decode(join(readfile(a:file), ''))
+    return type(l:got.pairs) == v:t_dict && type(l:got.days) == v:t_dict ? l:got : {}
+  catch
+    return {}
+  endtry
 endfunction
 
 " Looked up once for each line typed on
@@ -2349,6 +2474,7 @@ function! s:RunSpeaker() abort
   let s:run.speaker = l:name
   let s:run.line = line('.')
   let s:run.length = 0
+  let [s:run.before, s:run.byhand, s:run.redo] = ['', 0, '']
 endfunction
 
 " The Speaker: line in effect on a line: the one above it, else the one at the top; or 0
@@ -2371,6 +2497,9 @@ endfunction
 function! s:EndRun() abort
   let l:r = s:run
   let s:run = {}
+  if !empty(l:r)
+    call s:SaveSkill(l:r.began)
+  endif
   if empty(l:r) || !l:r.chars || l:r.note ==# ''
     return
   endif
@@ -2380,7 +2509,7 @@ function! s:EndRun() abort
     let l:r.speaker = l:at ? s:SpeakerName(getline(l:at)) : ''
   endif
   try
-    call writefile([join([l:r.began, l:r.last, printf('%.1f', l:r.active), l:r.chars, tr(l:r.speaker, "\t", ' '), s:InNotes(l:r.note)], "\t")], s:TypingFile(), 'a')
+    call writefile([join([l:r.began, l:r.last, printf('%.1f', l:r.active), l:r.chars, tr(l:r.speaker, "\t", ' '), s:InNotes(l:r.note), l:r.hand, l:r.fixes], "\t")], s:TypingFile(), 'a')
   catch
     call s:Warn('typing data not saved: ' . v:exception)
   endtry
@@ -2399,8 +2528,8 @@ endfunction
 
 function! s:Runs() abort
   let l:lines = filereadable(s:TypingFile()) ? readfile(s:TypingFile()) : []
-  return map(filter(map(l:lines, 'split(v:val, "\t", 1)'), 'len(v:val) == 6'),
-        \ '{"began": str2nr(v:val[0]), "last": str2nr(v:val[1]), "active": str2float(v:val[2]), "chars": str2nr(v:val[3]), "speaker": v:val[4], "note": v:val[5]}')
+  return map(filter(map(l:lines, 'split(v:val, "\t", 1)'), 'len(v:val) >= 6'),
+        \ '{"began": str2nr(v:val[0]), "last": str2nr(v:val[1]), "active": str2float(v:val[2]), "chars": str2nr(v:val[3]), "speaker": v:val[4], "note": v:val[5], "hand": str2nr(get(v:val, 6, "0")), "fixes": str2nr(get(v:val, 7, "0"))}')
 endfunction
 
 " A renamed or moved note keeps its data
@@ -2411,8 +2540,7 @@ function! s:TypingMoved(from, to) abort
   endif
   if filereadable(s:TypingFile())
     let l:lines = readfile(s:TypingFile())
-    let l:end = "\t" . l:from
-    let l:new = map(copy(l:lines), 'v:val[-len(l:end):] ==# l:end ? v:val[:-len(l:from) - 1] . l:to : v:val')
+    let l:new = map(copy(l:lines), {_, l -> get(split(l, "\t", 1), 5, '') ==# l:from ? join(extend(split(l, "\t", 1), [l:to], 5)[:5] + split(l, "\t", 1)[6:], "\t") : l})
     if l:new != l:lines
       call writefile(l:new, s:TypingFile())
     endif
@@ -2443,7 +2571,7 @@ function! s:TypingRows(runs, first) abort
   let l:out = []
   for l:name in l:order
     let l:a = l:all[l:name]
-    let l:wpm = l:a.active < 10 ? '–' : float2nr(round(l:a.chars / 5.0 / (l:a.active / 60)))
+    let l:wpm = s:Wpm(l:a.chars, l:a.active)
     call add(l:out, '  ' . s:Pad(l:name, 24) . s:Pad(a:first ==# 'Began' ? trim(strftime('%-I:%M %p', l:a.began)) : len(l:a.notes), 10)
           \ . s:Pad(s:Minutes(l:a.time), 13) . s:Pad(s:Minutes(l:a.active), 13) . s:Pad(l:a.chars, 12) . l:wpm)
   endfor
@@ -2455,7 +2583,126 @@ function! s:Pad(text, width) abort
   return l:t . repeat(' ', a:width - strdisplaywidth(l:t))
 endfunction
 
+" The last eight weeks with typing in them, and what stands out in all of the data
+function! s:Report() abort
+  call s:EndRun()
+  call s:SaveSkill(localtime())
+  let l:shorter = s:Shorter()
+  call s:SaveWords(l:shorter)
+  call s:SaveSkill(localtime())
+  let [l:pairs, l:days, l:weeks] = [{}, {}, {}]
+  for l:file in glob(s:NotesDir() . '/.typing-data-*', 1, 1)
+    let l:got = l:file =~# 'sync-conflict\|unreadable\|\~$' ? {} : s:ReadSkill(l:file)
+    for [l:pair, l:p] in items(get(l:got, 'pairs', {}))
+      let l:pairs[l:pair] = s:Sum(get(l:pairs, l:pair, [0, 0, 0]), l:p)
+    endfor
+    for [l:date, l:d] in items(get(l:got, 'days', {}))
+      let l:days[l:date] = add(get(l:days, l:date, []), l:d)
+    endfor
+  endfor
+  let l:none = {'active': 0.0, 'chars': 0, 'hand_active': 0.0, 'hand': 0, 'fixes': 0, 'used': 0, 'missed': 0}
+  for l:r in s:Runs()
+    let l:w = s:Week(l:weeks, strftime('%Y-%m-%d', l:r.began), l:none)
+    let l:w.active += l:r.active
+    let l:w.chars += l:r.chars
+    if l:r.hand
+      let l:w.hand_active += l:r.active
+      let l:w.hand += l:r.hand
+      let l:w.fixes += l:r.fixes
+    endif
+  endfor
+  let l:pauses = [0, 0, 0, 0, 0, 0, 0]
+  let [l:now, l:old, l:earlier] = [{}, {}, {}]
+  let l:week = strftime('%Y-%m-%d', localtime() - 6 * 86400)
+  let l:before = strftime('%Y-%m-%d', localtime() - 13 * 86400)
+  for [l:date, l:list] in items(l:days)
+    let l:w = s:Week(l:weeks, l:date, l:none)
+    for l:d in l:list
+      let l:w.used += l:d.used
+      let l:w.missed += l:d.missed
+      let l:pauses = s:Sum(l:pauses, l:d.pauses)
+      let l:to = l:date >=# l:week ? l:now : l:date >=# l:before ? l:old : l:earlier
+      for [l:name, l:n] in items(l:d.keys)
+        let l:to[l:name] = get(l:to, l:name, 0) + l:n
+      endfor
+    endfor
+  endfor
+  if empty(l:weeks)
+    call s:ShowText([s:typing ? 'Nothing typed yet.' : 'Typing data is off; :typing on starts it.'], ' typing report · Esc ')
+    return
+  endif
+
+  let l:out = ['BY WEEK', '  ' . s:Pad('From', 10) . s:Pad('Typing', 13) . s:Pad('WPM', 7) . s:Pad('By hand', 10) . s:Pad('Corrections', 14) . 'Abbreviations used']
+  for l:key in reverse(reverse(sort(keys(l:weeks)))[:7])
+    let l:w = l:weeks[l:key]
+    let l:chances = l:w.used + l:w.missed
+    let l:out += ['  ' . s:Pad(substitute(l:key, '^\d*-0\=\(\d*\)-0\=', '\1/', ''), 10) . s:Pad(s:Minutes(l:w.active), 13)
+          \ . s:Pad(s:Wpm(l:w.chars, l:w.active), 7) . s:Pad(s:Wpm(l:w.hand, l:w.hand_active), 10)
+          \ . s:Pad(l:w.hand ? printf('%.1f in 100', 100.0 * l:w.fixes / l:w.hand) : '–', 14)
+          \ . (l:chances ? printf('%d of %d (%d%%)', l:w.used, l:chances, 100 * l:w.used / l:chances) : '–')]
+  endfor
+
+  " a pair says something once it was typed 20 times
+  let l:known = map(filter(items(l:pairs), 'v:val[1][0] >= 20'), '{"pair": v:val[0], "n": v:val[1][0], "ms": v:val[1][1] / v:val[1][0], "again": v:val[1][2]}')
+  let [l:n, l:ms] = [0, 0]
+  for l:p in values(l:pairs)
+    let l:n += l:p[0]
+    let l:ms += l:p[1]
+  endfor
+  let l:out += ['', 'LETTER PAIRS' . (l:n ? '   ' . l:ms / l:n . ' ms on average' : '')]
+  if len(l:known) < 10
+    let l:out += ['  Not enough yet: ' . len(l:known) . ' of the 10 pairs needed were typed 20 times.']
+  else
+    let l:slow = sort(copy(l:known), {a, b -> b.ms - a.ms})[:7]
+    let l:out += ['  Slowest         ' . join(map(l:slow, 'v:val.pair . " " . v:val.ms . " ms"'), ' · ')]
+    let l:again = map(filter(l:known, 'v:val.again > 1'), 'extend(v:val, {"rate": 1000 * v:val.again / (v:val.n + v:val.again)})')
+    let l:again = sort(l:again, {a, b -> b.rate - a.rate})[:7]
+    let l:out += ['  Most corrected  ' . (empty(l:again) ? 'none twice' : join(map(l:again, 'v:val.pair . printf(" %.1f%%", v:val.rate / 10.0)'), ' · '))]
+  endif
+
+  let l:sum = 0
+  for l:n in l:pauses
+    let l:sum += l:n
+  endfor
+  if l:sum
+    let l:names = ['up to 0.2 s', '0.2–0.5 s', '0.5–1 s', '1–2 s', '2–5 s', '5–30 s', 'longer']
+    let l:out += ['', 'TIME BETWEEN CHARACTERS'] + map(l:names, '"  " . s:Pad(v:val, 14) . printf("%5.1f%%", 100.0 * l:pauses[v:key] / l:sum)')
+  endif
+
+  let l:rows = sort(s:Missed(l:shorter)[1], {a, b -> a.keys != b.keys ? b.keys - a.keys : a.word ># b.word ? 1 : -1})[:4]
+  if !empty(l:rows)
+    let l:out += ['', 'ABBREVIATIONS THAT WOULD SAVE THE MOST'] + map(l:rows, '"  " . s:Pad(v:val.word, 24) . s:Pad(v:val.short, 12) . v:val.keys . " keys"')
+  endif
+
+  let l:first = filter(sort(keys(l:now)), '!has_key(l:old, v:val) && !has_key(l:earlier, v:val)')
+  let l:out += ['', 'SHORTCUTS', '  ' . len(l:now) . ' different ones in the last 7 days, ' . len(l:old) . ' in the 7 days before']
+  let l:out += empty(l:first) || empty(l:old) && empty(l:earlier) ? [] : ['  New: ' . join(l:first, ' · ')]
+  let l:out += ['', 'WPM is the text that stayed, with what abbreviations wrote; By hand is only what you typed.',
+        \ 'Corrections are for each 100 characters typed by hand, when you go back and type on from there.',
+        \ 'Under a speaker, speed also follows how fast they speak.']
+  call s:ShowText(l:out, ' typing report · j k scroll · Esc ')
+endfunction
+
+" The week a date is in, by its Monday, added if it is not there yet
+function! s:Week(weeks, date, none) abort
+  " noon, so that a change to summer time does not matter
+  let l:at = strptime('%Y-%m-%d %H', a:date . ' 12')
+  let l:key = strftime('%Y-%m-%d', l:at - (strftime('%u', l:at) - 1) * 86400)
+  if !has_key(a:weeks, l:key)
+    let a:weeks[l:key] = copy(a:none)
+  endif
+  return a:weeks[l:key]
+endfunction
+
+function! s:Wpm(chars, seconds) abort
+  return a:seconds < 10 ? '–' : float2nr(round(a:chars / 5.0 / (a:seconds / 60)))
+endfunction
+
 function! s:Typing(word) abort
+  if a:word ==# 'report'
+    call s:Report()
+    return
+  endif
   if a:word ==# 'off' || a:word ==# 'on'
     call s:EndRun()
     let s:typing = a:word ==# 'on'
@@ -2478,7 +2725,7 @@ function! s:Typing(word) abort
   endif
   let l:out += empty(l:runs) ? [s:typing ? 'Nothing typed yet.' : 'Typing data is off; :typing on starts it.'] : ['ALL NOTES'] + s:TypingRows(l:runs, 'Notes')
   let l:out += empty(l:runs) ? [] : ['', 'Time leaves out breaks over 5 minutes; typing leaves out pauses over 5 seconds.', 'WPM counts five characters as a word.']
-  call s:ShowText(l:out, ' typing · :typing off stops counting · Esc ')
+  call s:ShowText(l:out, ' typing · :typing report for more · :typing off stops counting · Esc ')
 endfunction
 
 function! s:ShowText(lines, title) abort
@@ -2664,9 +2911,10 @@ function! s:SaveWords(shorter) abort
   if empty(l:new)
     return
   endif
-  let l:file = s:NotesDir() . '/.typed-out-' . substitute(hostname(), '\..*\|[^[:alnum:]-]', '', 'g')
+  let l:file = s:NotesDir() . '/.typed-out-' . s:Mac()
   let l:all = extend({'since': localtime(), 'words': {}}, s:ReadWords(l:file))
   for [l:word, l:n] in items(l:new)
+    let s:skill.missed += l:n
     let l:all.words[l:word] = get(l:all.words, l:word, 0) + l:n
   endfor
   try
@@ -2681,6 +2929,23 @@ function! s:EndWords() abort
   if !empty(s:words)
     call s:SaveWords(s:Shorter())
   endif
+endfunction
+
+" Since when, and the words typed out, on all Macs: [time, [{word, short, n, keys}]]
+function! s:Missed(shorter) abort
+  let [l:since, l:words] = [localtime(), {}]
+  for l:file in glob(s:NotesDir() . '/.typed-out-*', 1, 1)
+    let l:got = l:file =~# 'sync-conflict' ? {} : s:ReadWords(l:file)
+    if !empty(l:got)
+      let l:since = min([l:since, l:got.since])
+      for [l:word, l:n] in items(l:got.words)
+        let l:words[l:word] = get(l:words, l:word, 0) + l:n
+      endfor
+    endif
+  endfor
+  " one that has lost its abbreviation since is left out
+  return [l:since, map(filter(items(l:words), 'has_key(a:shorter, v:val[0])'),
+        \ '{"word": v:val[0], "short": a:shorter[v:val[0]], "n": v:val[1], "keys": v:val[1] * (strchars(v:val[0]) - strchars(a:shorter[v:val[0]]))}')]
 endfunction
 
 function! s:Abbrevs(word) abort
@@ -2701,19 +2966,7 @@ function! s:Abbrevs(word) abort
     return
   endif
   call s:SaveWords(l:shorter)
-  let [l:since, l:words] = [localtime(), {}]
-  for l:file in glob(s:NotesDir() . '/.typed-out-*', 1, 1)
-    let l:got = l:file =~# 'sync-conflict' ? {} : s:ReadWords(l:file)
-    if !empty(l:got)
-      let l:since = min([l:since, l:got.since])
-      for [l:word, l:n] in items(l:got.words)
-        let l:words[l:word] = get(l:words, l:word, 0) + l:n
-      endfor
-    endif
-  endfor
-  " one that has lost its abbreviation since is left out
-  let l:rows = map(filter(items(l:words), 'has_key(l:shorter, v:val[0])'),
-        \ '{"word": v:val[0], "short": l:shorter[v:val[0]], "n": v:val[1], "keys": v:val[1] * (strchars(v:val[0]) - strchars(l:shorter[v:val[0]]))}')
+  let [l:since, l:rows] = s:Missed(l:shorter)
   call sort(l:rows, {a, b -> a.n != b.n ? b.n - a.n : a.keys != b.keys ? b.keys - a.keys : a.word ># b.word ? 1 : -1})
   if empty(l:rows)
     let l:out = [s:typing ? 'No words typed out that have an abbreviation yet.' : 'Typing data is off; :typing on starts it.']
@@ -2749,6 +3002,9 @@ let s:used = {}
 
 function! s:Used(name, value) abort
   let s:used[a:name] = get(s:used, a:name, 0) + 1
+  if s:typing
+    let s:skill.keys[a:name] = get(s:skill.keys, a:name, 0) + 1
+  endif
   return a:value
 endfunction
 
@@ -3533,6 +3789,7 @@ let s:help = [
       \ '  :theme colors   :sample to try the keys   :keys the hint line',
       \ '  :cursor  :selection  shown in the preview, or not',
       \ '  :typing  speed and time, by speaker   :unused  keys not used yet',
+      \ '  :typing report  trends, slow letter pairs, corrections',
       \ '  :abbrevs words typed out that have an abbreviation']
 
 let s:study_help = [
@@ -3986,7 +4243,7 @@ augroup jot
   autocmd VimEnter * if get(g:, 'jot_notes', 0) | call timer_start(2000, function('s:LoadAgain'), {'repeat': -1}) | endif
   autocmd VimEnter * if get(g:, 'jot_list', 0) | call timer_start(0, {-> g:jot_list == 3 ? s:Finds() : g:jot_list == 2 ? s:Trash() : s:Notes($JOT_FIND)}) | endif
   autocmd VimEnter * call timer_start(300, {-> [s:CountFinds(), execute('redrawstatus')]})
-  autocmd VimLeavePre * call s:EndRun() | call s:EndWords() | call s:SaveUsed() | call s:Backup() | call s:Stop()
+  autocmd VimLeavePre * call s:EndRun() | call s:EndWords() | call s:SaveSkill(localtime()) | call s:SaveUsed() | call s:Backup() | call s:Stop()
   if get(g:, 'jot_notes', 0)
     autocmd InsertCharPre * call s:Typed() | call s:Word()
     autocmd InsertLeave * call s:WordEnd()

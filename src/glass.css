@@ -70,6 +70,8 @@
 html.native-tools #reading:not([open]) { display:none; }
 html.native-tools #reading[open] { top:66px; }
 body.live:not(.phone) { min-height:100vh; background:var(--wash),var(--bg); background-attachment:fixed; }
+/* under the Mac app's title bar, which has the plain color of the page */
+html.native-tools body.live:not(.phone) { background:linear-gradient(var(--bg),color-mix(in srgb,var(--bg) 55%,transparent) 90px,transparent 220px),var(--wash),var(--bg); background-attachment:fixed; }
 body.live:not(.phone) #doc { padding-top:max(72px, 12vh); }
 body.live:not(.phone) #study { margin-top:max(70px, 6vh); margin-bottom:calc(12px - max(72px, 12vh)); }
 .ln.cur::before { border-radius: 99px; width:3px; }

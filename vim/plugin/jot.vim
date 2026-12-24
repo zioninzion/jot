@@ -7,6 +7,9 @@
 "   :keys          the line of keys at the bottom, off or on (:JotKeys)
 "   :JotNotes      list the notes in the notes folder (gl)
 "   :JotTrash      deleted notes, kept for 30 days (t in that list)
+"   :cursor        Vim's cursor in the preview, off or on (:JotCursor); :selection for the selection
+"   :typing        typing speed and time, by speaker (:JotTyping); :typing off stops counting
+"   :unused        shortcuts not used yet (:JotUnused)
 "   :sample        a throwaway sample note to try the keys on (:JotSample)
 "
 " Options (set in ~/.vimrc):
@@ -66,7 +69,7 @@ function! s:Start() abort
   let s:job = job_start(['node', s:server, string(empty($JOT_WINDOW) ? get(g:, 'jot_port', 4748) : str2nr($JOT_WINDOW))], {
         \ 'in_mode': 'raw', 'out_mode': 'nl', 'err_mode': 'nl', 'noblock': 1,
         \ 'out_cb': function('s:OnUrl'), 'err_cb': function('s:OnErr')})
-  call s:Send({'opts': s:ThemeOpts(s:Theme()), 'toc': s:Sidebar()})
+  call s:Send({'opts': s:ThemeOpts(s:Theme()), 'toc': s:Kept('outline'), 'marks': s:Marking()})
   call s:Queue()
 endfunction
 
@@ -143,13 +146,13 @@ function! s:Flush(timer) abort
   " a study note is shown on top of its message note
   let l:study = l:note !=# l:path && s:Exists(l:note)
   if l:study
-    let l:msg = {}
+    let l:msg = {'away': 1, 'sel': 0}
   else
     let l:note = l:path
     let s:folds = s:ClosedFolds()
     let l:at = foldclosed('.')
     let l:msg = {'line': l:at > 0 ? l:at : line('.'), 'folds': s:folds, 'outlineOnly': get(b:, 'jot_outline_only', 0),
-          \ 'column': l:at > 0 ? 0 : strchars(strpart(getline('.'), 0, col('.') - 1))}
+          \ 'column': l:at > 0 ? 0 : strchars(strpart(getline('.'), 0, col('.') - 1)), 'away': 0, 'insert': mode() =~# '^[iR]', 'sel': s:Selection()}
   endif
   let l:now = [s:Version(l:note), l:path ==# '' ? '' : s:Version(s:StudyOf(l:note))]
   if l:now != s:sent
@@ -418,9 +421,15 @@ function! s:FoldShape(own) abort
   silent! normal! zE
   setlocal foldmethod=expr
   call winrestview(l:view)
+  call s:PointKeys()
+endfunction
+
+" j and k go from point to point while notes are folded (zn, zN) or only the outline is shown (gO)
+function! s:PointKeys() abort
+  let l:on = get(b:, 'jot_own', 0) || get(b:, 'jot_outline_only', 0)
   for [l:key, l:way] in [['j', 'j'], ['k', 'k'], ['<Down>', 'j'], ['<Up>', 'k']]
     for l:mode in ['n', 'x']
-      if a:own
+      if l:on
         execute l:mode . 'noremap <buffer> <silent>' l:key '<Cmd>call <SID>Line("' . l:way . '")<CR>'
       else
         execute 'silent!' l:mode . 'unmap <buffer>' l:key
@@ -432,6 +441,10 @@ endfunction
 " j and k while notes are folded: from a point straight to the next line in view, over the blank
 " lines between them. From a line of open notes they move as always
 function! s:Line(way) abort
+  if get(b:, 'jot_outline_only', 0) && !s:IsStudy()
+    call s:PointLine(a:way)
+    return
+  endif
   for l:i in range(v:count1)
     let l:levels = s:Own()[0]
     let l:from = getcurpos()
@@ -451,6 +464,33 @@ function! s:Line(way) abort
       break
     endif
   endfor
+endfunction
+
+" With gO: to the next point, heading or scripture reading, which are all the preview shows
+function! s:PointLine(way) abort
+  let l:lines = getline(1, '$')
+  let l:ranks = s:Parse(0)[1]
+  let l:Shown = {n -> (l:ranks[n - 1] || l:lines[n - 1] =~? s:reading_line) && (foldclosed(n) < 0 || foldclosed(n) == n)}
+  let l:n = line('.')
+  " in the notes of a point, the preview marks that point: start from there
+  while l:n > 1 && !l:Shown(l:n)
+    let l:n -= 1
+  endwhile
+  let l:to = 0
+  for l:i in range(v:count1)
+    let l:n += a:way ==# 'j' ? 1 : -1
+    while l:n >= 1 && l:n <= len(l:lines) && !l:Shown(l:n)
+      let l:n += a:way ==# 'j' ? 1 : -1
+    endwhile
+    if l:n < 1 || l:n > len(l:lines)
+      break
+    endif
+    let l:to = l:n
+  endfor
+  if l:to
+    call cursor(l:to, 1)
+    normal! ^
+  endif
 endfunction
 
 function! s:FoldBranches(keys) abort
@@ -523,6 +563,7 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gA <Cmd>call <SID>StudyNote()<CR>
   nnoremap <buffer> <silent> gy <Cmd>call <SID>Share()<CR>
   nnoremap <buffer> <silent> gb <Cmd>call <SID>Verses(0)<CR>
+  nnoremap <buffer> <silent> gp <Cmd>call <SID>GoPoint()<CR>
   nnoremap <buffer> <silent> gO <Cmd>call <SID>OutlineOnly()<CR>
   nnoremap <buffer> <silent> gC <Cmd>call <SID>ToggleSidebar()<CR>
   nnoremap <buffer> <silent> gB <Cmd>call <SID>Verses(1)<CR>
@@ -537,6 +578,9 @@ function! s:SetupFolds() abort
   inoremap <buffer> <silent> <expr> <C-T> "\<C-]>" . <SID>Now()
   nnoremap <buffer> <silent> gh <Cmd>call <SID>Hymn('')<CR>
   nnoremap <buffer> <silent> gR <Cmd>call <SID>Reading('')<CR>
+  if get(g:, 'jot_notes', 0)
+    call s:CountKeys()
+  endif
 endfunction
 
 " ]] and [[: to the next or previous point or heading, or question in a study note. Those inside
@@ -565,20 +609,60 @@ function! s:Jump(way) abort
 endfunction
 
 " gC: the outline beside the note in the preview. Kept in the notes folder, like the theme
-function! s:Sidebar() abort
-  return filereadable(s:NotesDir() . '/.outline') && get(readfile(s:NotesDir() . '/.outline', '', 1), 0, '') ==# '1'
+function! s:Kept(name) abort
+  return filereadable(s:NotesDir() . '/.' . a:name) && get(readfile(s:NotesDir() . '/.' . a:name, '', 1), 0, '') ==# '1'
+endfunction
+
+" Turns it over, and returns what it is now
+function! s:Toggle(name) abort
+  let l:on = !s:Kept(a:name)
+  call mkdir(s:NotesDir(), 'p')
+  call writefile([l:on], s:NotesDir() . '/.' . a:name)
+  return l:on
 endfunction
 
 function! s:ToggleSidebar() abort
-  let l:on = !s:Sidebar()
   if !s:Running()
     call s:Warn('run :JotPreview first')
     return
   endif
-  call mkdir(s:NotesDir(), 'p')
-  call writefile([l:on], s:NotesDir() . '/.outline')
-  call s:Send({'toc': l:on})
+  call s:Send({'toc': s:Toggle('outline')})
 endfunction
+
+" :cursor and :selection show Vim's cursor and selection in the preview
+function! s:Marking() abort
+  let s:marking = {'cursor': s:Kept('cursor'), 'selection': s:Kept('selection')}
+  return s:marking
+endfunction
+
+function! s:ToggleMark(name) abort
+  let l:on = s:Toggle(a:name)
+  call s:Send({'marks': s:Marking()})
+  call s:Queue()
+  echo 'jot: the ' . a:name . ' is ' . (l:on ? '' : 'not ') . 'shown in the preview'
+endfunction
+
+" The selection, as src/cursor.js takes it, or 0
+function! s:Selection() abort
+  let l:kind = get({'v': 'v', 'V': 'V', "\<C-V>": 'b'}, mode(), '')
+  if l:kind ==# '' || !get(get(s:, 'marking', {}), 'selection', 0)
+    return 0
+  endif
+  let l:ends = []
+  for l:at in ['v', '.']
+    call add(l:ends, [line(l:at), strchars(strpart(getline(l:at), 0, col(l:at) - 1))])
+  endfor
+  let [l:a, l:z] = l:ends[0][0] < l:ends[1][0] || (l:ends[0][0] == l:ends[1][0] && l:ends[0][1] <= l:ends[1][1]) ? l:ends : reverse(l:ends)
+  if l:kind ==# 'b' && l:a[1] > l:z[1]
+    let [l:a, l:z] = [[l:a[0], l:z[1]], [l:z[0], l:a[1]]]
+  endif
+  return {'kind': l:kind, 'from': l:a, 'to': [l:z[0], l:z[1] + 1]}
+endfunction
+
+command! JotCursor call s:ToggleMark('cursor')
+command! JotSelection call s:ToggleMark('selection')
+cnoreabbrev <expr> cursor getcmdtype() ==# ':' && getcmdline() ==# 'cursor' ? 'JotCursor' : 'cursor'
+cnoreabbrev <expr> selection getcmdtype() ==# ':' && getcmdline() ==# 'selection' ? 'JotSelection' : 'selection'
 
 " A point was clicked there. The preview shows the message note, also from its study note
 function! s:GoLine(line) abort
@@ -609,8 +693,93 @@ function! s:GoLine(line) abort
   redraw
 endfunction
 
+" gp: to a point by its path, such as II.B.3. The cursor goes along while it is typed; it stays there
+" once no longer path begins that way, or with Enter. Esc goes back
+function! s:GoPoint() abort
+  let l:points = s:IsStudy() ? [] : s:Points(getline(1, '$'))
+  if empty(l:points)
+    call s:Warn(s:IsStudy() ? 'go opens the message note; gp works there' : 'no points yet')
+    return
+  endif
+  let l:view = winsaveview()
+  let l:from = line('.')
+  let l:typed = ''
+  let l:said = ''
+  normal! m'
+  while 1
+    redraw
+    echo 'Go to point (II.B.3): ' . l:typed . l:said
+    let l:said = ''
+    let l:key = s:GetKey()
+    if l:key ==# "\<Esc>" || l:key ==# "\<C-C>"
+      call winrestview(l:view)
+      break
+    elseif l:key ==# "\<CR>"
+      break
+    elseif l:key ==# "\<BS>"
+      let l:typed = strcharpart(l:typed, 0, strchars(l:typed) - 1)
+    elseif l:key =~# '^[[:alnum:]. ()]$'
+      let l:typed .= l:key
+    else
+      " any other key is meant for Vim
+      call feedkeys(l:key, 'm')
+      break
+    endif
+    let l:path = substitute(tr(l:typed, ' ', '.'), '[()]', '', 'g')
+    let l:path = substitute(substitute(l:path, '\.\+', '.', 'g'), '\.$', '', '')
+    let l:hits = filter(copy(l:points), 'stridx(v:val.path, l:path) == 0')
+    if empty(l:hits)
+      let l:hits = filter(copy(l:points), 'stridx(tolower(v:val.path), tolower(l:path)) == 0')
+    endif
+    if empty(l:hits)
+      let l:said = '   no such point'
+      let l:typed = strcharpart(l:typed, 0, strchars(l:typed) - 1)
+      continue
+    endif
+    let l:exact = filter(copy(l:hits), 'v:val.path ==? l:path')
+    if empty(l:exact)
+      continue
+    endif
+    " the numbers may start over after another speaker: the nearest one
+    call sort(l:exact, {a, b -> abs(a.line - l:from) - abs(b.line - l:from)})
+    call cursor(l:exact[0].line, 1)
+    normal! zv^
+    call s:Queue()
+    if len(l:exact) == len(l:hits)
+      redraw
+      call s:SwallowDot(l:key)
+      break
+    endif
+  endwhile
+  redraw
+  echo ''
+  call s:Queue()
+endfunction
+
+function! s:GetKey() abort
+  let l:key = getchar()
+  return type(l:key) == v:t_number ? nr2char(l:key) : l:key
+endfunction
+
+" A dot typed after the last number would repeat the last change
+function! s:SwallowDot(key) abort
+  let l:start = reltime()
+  while a:key !=# '.' && reltimefloat(reltime(l:start)) < 0.6
+    let l:key = getchar(0)
+    if l:key isnot# 0
+      let l:key = type(l:key) == v:t_number ? nr2char(l:key) : l:key
+      if l:key !=# '.'
+        call feedkeys(l:key, 'm')
+      endif
+      return
+    endif
+    sleep 10m
+  endwhile
+endfunction
+
 function! s:OutlineOnly() abort
   let b:jot_outline_only = !get(b:, 'jot_outline_only', 0)
+  call s:PointKeys()
   call s:Queue()
 endfunction
 
@@ -826,13 +995,17 @@ function! s:LookHere() abort
 endfunction
 
 function! s:Wrap(text, width) abort
-  let l:out = ['']
-  for l:w in split(a:text, ' ')
-    if l:out[-1] !=# '' && strdisplaywidth(l:out[-1] . ' ' . l:w) > a:width
-      call add(l:out, l:w)
+  " the words of a hymn are indented, some after a stanza number
+  let l:lead = matchstr(a:text, '^\%(\s*\d\+\s\{2}\|\s\+\)')
+  let l:out = [l:lead]
+  let l:new = 1
+  for l:w in split(a:text[len(l:lead):], ' ')
+    if !l:new && strdisplaywidth(l:out[-1] . ' ' . l:w) > a:width
+      call add(l:out, repeat(' ', len(l:lead)) . l:w)
     else
-      let l:out[-1] .= (l:out[-1] ==# '' ? '' : ' ') . l:w
+      let l:out[-1] .= (l:new ? '' : ' ') . l:w
     endif
+    let l:new = 0
   endfor
   return l:out
 endfunction
@@ -2073,14 +2246,18 @@ function! s:Share() abort
     return
   endif
   echo 'Share this note:  c  copy, formatted    ' . (s:IsStudy() ? 'p  PDF    h  handout, questions only'
-        \ : 'h  HTML    p  PDF    v  PDF with verses    o  PDF, outline only') . '    (Esc) '
+        \ : 'h  HTML    p  PDF    v  PDF with verses    o  PDF, outline only') . '    a  open on the phone    (Esc) '
   let l:key = nr2char(getchar())
   redraw
   if l:key ==? 'h' && s:IsStudy()
     call s:Handout()
     return
-  elseif l:key !~? (s:IsStudy() ? '^[cp]$' : '^[chpvo]$')
+  elseif l:key !~? (s:IsStudy() ? '^[cpa]$' : '^[chpvoa]$')
     echo ''
+    return
+  endif
+  if l:key ==? 'a'
+    call s:ToPhone()
     return
   endif
   let l:title = s:Title(expand('%:p'), getline(1, '$'))
@@ -2095,6 +2272,299 @@ function! s:Share() abort
           \ 'name': l:name}})
   endif
 endfunction
+
+" gy then a: the phone app opens this note the next time it syncs. iOS gives nothing that is sent
+" by AirDrop to a web app, but the note is on its way there anyway
+function! s:ToPhone() abort
+  let l:dir = resolve(s:NotesDir()) . '/'
+  let l:path = resolve(expand('%:p'))
+  if stridx(l:path, l:dir) != 0
+    call s:Warn('only a note in the notes folder can open on the phone')
+    return
+  endif
+  call s:Autosave(0)
+  if !filereadable(l:path)
+    call s:Warn('write something first')
+    return
+  endif
+  call writefile([json_encode({'path': l:path[len(l:dir):], 'at': localtime()})], l:dir . '.on-phone')
+  echo 'jot: open jot on the phone; it goes to this note (for the next 10 minutes)'
+endfunction
+
+" ── typing: how much, how fast and under which speaker ───────────────────
+" Each character only adds to s:run, in memory. A run ends when the note or the speaker changes,
+" after five minutes without typing, and at the end; then it is one line in .typing in the notes folder:
+" began, last (both in epoch seconds), seconds spent typing, characters that stayed, speaker, note.
+" Pauses over five seconds are not typing time. :typing shows it, :typing off stops it.
+let s:run = {}
+let s:pause = 5.0
+let s:typing = get(g:, 'jot_notes', 0) && !filereadable(s:NotesDir() . '/.typing-off')
+function! s:Typed() abort
+  if !s:typing || !s:Wanted()
+    return
+  endif
+  let l:now = reltimefloat(reltime())
+  if !empty(s:run) && (s:run.buf != bufnr('%') || l:now - s:run.at > 300)
+    call s:EndRun()
+  endif
+  if empty(s:run)
+    call s:NewRun()
+  endif
+  if s:run.line != line('.')
+    call s:RunSpeaker()
+  endif
+  let l:gap = l:now - s:run.at
+  let s:run.active += l:gap <= s:pause ? l:gap : 0
+  let s:run.at = l:now
+  let s:run.last = localtime()
+  " what was taken away since the last character counts back: a correction, or the letters of an abbreviation
+  let l:length = strchars(getline('.'))
+  let s:run.chars = max([0, s:run.chars + 1 - max([0, s:run.length - l:length])])
+  let s:run.length = l:length + 1
+endfunction
+
+function! s:NewRun() abort
+  let s:run = {'buf': bufnr('%'), 'note': expand('%:p'), 'line': 0, 'speaker': '', 'length': 0, 'began': localtime(), 'last': localtime(),
+        \ 'at': reltimefloat(reltime()), 'active': 0.0, 'chars': 0}
+endfunction
+
+" Looked up once for each line typed on
+function! s:RunSpeaker() abort
+  let l:at = s:SpeakerLine(line('.'))
+  let l:name = l:at ? s:SpeakerName(getline(l:at)) : ''
+  " what was typed before a speaker is entered at the top belongs to that speaker
+  if l:name !=# s:run.speaker && s:run.chars && !(s:run.speaker ==# '' && l:at <= s:TopEnd())
+    call s:EndRun()
+    call s:NewRun()
+  endif
+  let s:run.speaker = l:name
+  let s:run.line = line('.')
+  let s:run.length = 0
+endfunction
+
+" The Speaker: line in effect on a line: the one above it, else the one at the top; or 0
+function! s:SpeakerLine(line) abort
+  let l:n = a:line
+  while l:n > 0 && getline(l:n) !~? s:speaker_line
+    let l:n -= 1
+  endwhile
+  if !l:n
+    let l:n = match(getline(1, '$'), '\c' . s:speaker_line) + 1
+    let l:n = l:n && l:n <= s:TopEnd() ? l:n : 0
+  endif
+  return l:n
+endfunction
+
+function! s:SpeakerName(line) abort
+  return trim(substitute(substitute(a:line, '\c' . s:speaker_line, '', ''), s:time_end, '', ''))
+endfunction
+
+function! s:EndRun() abort
+  let l:r = s:run
+  let s:run = {}
+  if empty(l:r) || !l:r.chars || l:r.note ==# ''
+    return
+  endif
+  if l:r.speaker ==# '' && l:r.buf == bufnr('%')
+    let l:n = min([l:r.line, line('$')])
+    let l:at = s:SpeakerLine(l:n - (getline(l:n) =~? s:speaker_line))
+    let l:r.speaker = l:at ? s:SpeakerName(getline(l:at)) : ''
+  endif
+  try
+    call writefile([join([l:r.began, l:r.last, printf('%.1f', l:r.active), l:r.chars, tr(l:r.speaker, "\t", ' '), s:InNotes(l:r.note)], "\t")], s:TypingFile(), 'a')
+  catch
+    call s:Warn('typing data not saved: ' . v:exception)
+  endtry
+endfunction
+
+function! s:TypingFile() abort
+  return s:NotesDir() . '/.typing'
+endfunction
+
+" The path of a note inside the notes folder; elsewhere, the whole path
+function! s:InNotes(path) abort
+  let l:dir = resolve(s:NotesDir()) . '/'
+  let l:path = resolve(a:path)
+  return stridx(l:path, l:dir) == 0 ? l:path[len(l:dir):] : l:path
+endfunction
+
+function! s:Runs() abort
+  let l:lines = filereadable(s:TypingFile()) ? readfile(s:TypingFile()) : []
+  return map(filter(map(l:lines, 'split(v:val, "\t", 1)'), 'len(v:val) == 6'),
+        \ '{"began": str2nr(v:val[0]), "last": str2nr(v:val[1]), "active": str2float(v:val[2]), "chars": str2nr(v:val[3]), "speaker": v:val[4], "note": v:val[5]}')
+endfunction
+
+" A renamed or moved note keeps its data
+function! s:TypingMoved(from, to) abort
+  let [l:from, l:to] = [s:InNotes(a:from), s:InNotes(a:to)]
+  if !empty(s:run) && s:InNotes(s:run.note) ==# l:from
+    let s:run.note = a:to
+  endif
+  if filereadable(s:TypingFile())
+    let l:lines = readfile(s:TypingFile())
+    let l:end = "\t" . l:from
+    let l:new = map(copy(l:lines), 'v:val[-len(l:end):] ==# l:end ? v:val[:-len(l:from) - 1] . l:to : v:val')
+    if l:new != l:lines
+      call writefile(l:new, s:TypingFile())
+    endif
+  endif
+endfunction
+
+function! s:Minutes(seconds) abort
+  let l:m = float2nr(round(a:seconds / 60.0))
+  return l:m >= 60 ? printf('%d h %02d min', l:m / 60, l:m % 60) : a:seconds > 0 && !l:m ? '< 1 min' : l:m . ' min'
+endfunction
+
+" One row for each speaker, the first to speak first: a:first is the column before the numbers
+function! s:TypingRows(runs, first) abort
+  let l:all = {}
+  let l:order = []
+  for l:r in a:runs
+    let l:name = l:r.speaker ==# '' ? '(no speaker)' : l:r.speaker
+    if !has_key(l:all, l:name)
+      let l:all[l:name] = {'began': l:r.began, 'time': 0, 'active': 0.0, 'chars': 0, 'notes': {}}
+      call add(l:order, l:name)
+    endif
+    let l:a = l:all[l:name]
+    let l:a.time += l:r.last - l:r.began
+    let l:a.active += l:r.active
+    let l:a.chars += l:r.chars
+    let l:a.notes[l:r.note] = 1
+  endfor
+  let l:out = []
+  for l:name in l:order
+    let l:a = l:all[l:name]
+    let l:wpm = l:a.active < 10 ? '–' : float2nr(round(l:a.chars / 5.0 / (l:a.active / 60)))
+    call add(l:out, '  ' . s:Pad(l:name, 24) . s:Pad(a:first ==# 'Began' ? trim(strftime('%-I:%M %p', l:a.began)) : len(l:a.notes), 10)
+          \ . s:Pad(s:Minutes(l:a.time), 13) . s:Pad(s:Minutes(l:a.active), 13) . s:Pad(l:a.chars, 12) . l:wpm)
+  endfor
+  return ['  ' . s:Pad('Speaker', 24) . s:Pad(a:first, 10) . s:Pad('Time', 13) . s:Pad('Typing', 13) . s:Pad('Characters', 12) . 'WPM'] + l:out
+endfunction
+
+function! s:Pad(text, width) abort
+  let l:t = strcharpart(a:text, 0, a:width - 2)
+  return l:t . repeat(' ', a:width - strdisplaywidth(l:t))
+endfunction
+
+function! s:Typing(word) abort
+  if a:word ==# 'off' || a:word ==# 'on'
+    call s:EndRun()
+    let s:typing = a:word ==# 'on'
+    if s:typing
+      call delete(s:NotesDir() . '/.typing-off')
+    else
+      call writefile([], s:NotesDir() . '/.typing-off')
+    endif
+    echo 'jot: typing data is ' . a:word
+    return
+  endif
+  call s:EndRun()
+  let l:runs = s:Runs()
+  let l:here = filter(copy(l:runs), 'v:val.note ==# s:InNotes(expand("%:p"))')
+  let l:out = []
+  if !empty(l:here)
+    let l:last = max(map(copy(l:here), 'v:val.last'))
+    let l:days = strftime('%x', l:here[0].began) ==# strftime('%x', l:last) ? '%-I:%M %p' : '%-m/%-d/%Y %-I:%M %p'
+    let l:out += ['THIS NOTE   ' . strftime('%-m/%-d/%Y %-I:%M %p', l:here[0].began) . ' – ' . strftime(l:days, l:last)] + s:TypingRows(l:here, 'Began') + ['']
+  endif
+  let l:out += empty(l:runs) ? [s:typing ? 'Nothing typed yet.' : 'Typing data is off; :typing on starts it.'] : ['ALL NOTES'] + s:TypingRows(l:runs, 'Notes')
+  let l:out += empty(l:runs) ? [] : ['', 'Time leaves out breaks over 5 minutes; typing leaves out pauses over 5 seconds.', 'WPM counts five characters as a word.']
+  call s:ShowText(l:out, ' typing · :typing off stops counting · Esc ')
+endfunction
+
+function! s:ShowText(lines, title) abort
+  let s:hymn_url = ''
+  let s:tall = popup_create(a:lines, {'title': a:title, 'border': [], 'padding': [0, 1, 0, 1], 'borderchars': ['─', '│', '─', '│', '┌', '┐', '┘', '└'],
+        \ 'highlight': 'Normal', 'mapping': 0, 'zindex': 300, 'maxheight': &lines - 4, 'wrap': 0, 'filter': function('s:ScrollKey')})
+endfunction
+
+command! -nargs=? JotTyping call s:Typing(<q-args>)
+cnoreabbrev <expr> typing getcmdtype() ==# ':' && getcmdline() ==# 'typing' ? 'JotTyping' : 'typing'
+
+" ── which shortcuts are used ─────────────────────────────────────────────
+" Counted in memory, and added to .keys-used in the notes folder at the end. g? colors those not
+" used yet, and :unused lists them all. The names are those in s:help.
+let s:shortcuts = [
+      \ ['gd', 'date and time at the top'], ['gs', 'speaker'], ['gS', 'new speaker from here'], ['gh', 'hymns'], ['gR', 'scripture reading'],
+      \ ['gn', 'note on this word'], ['go', 'study session'], ['ga', 'ask about this point'], ['gA', 'study note on this point'],
+      \ ['K', 'verses and footnotes'], ['gb', 'this point''s verses in the preview'], ['gB', 'all verses in the preview'],
+      \ ['gO', 'only the outline in the preview'], ['gC', 'outline beside the preview'], ['gp', 'go to a point: gpII.B.3'],
+      \ [']]', 'next point'], ['[[', 'previous point'], ['zn', 'fold this point''s notes'], ['zN', 'fold all notes'], ['zM', 'fold all'], ['zR', 'open all'],
+      \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'],
+      \ ['gy', 'share'], ['g?', 'the keys'],
+      \ ['Enter', 'next point, while typing'], ['Tab', 'point down a level, while typing'], ['Shift-Tab', 'point up a level, while typing'],
+      \ ['Ctrl-J', 'start a new point'], ['Ctrl-D', 'paragraph at the left margin, while typing'], ['Ctrl-L', 'verses'],
+      \ ['Ctrl-F', 'note on the word just typed'], ['Ctrl-Q', 'find a quote, while typing'], ['Ctrl-T', 'date and time, while typing'], ['Ctrl-A', 'ask, or where it is answered, while typing']]
+let s:used = {}
+
+function! s:Used(name, value) abort
+  let s:used[a:name] = get(s:used, a:name, 0) + 1
+  return a:value
+endfunction
+
+" Every map of this buffer that is in the list also counts
+function! s:CountKeys() abort
+  let l:used = expand('<SID>') . 'Used('
+  for [l:name, l:about] in s:shortcuts
+    let l:key = get({'Enter': '<CR>', 'Shift-Tab': '<S-Tab>', 'Tab': '<Tab>'}, l:name, substitute(l:name, '^Ctrl-\(.\)$', '<C-\1>', ''))
+    for l:mode in ['n', 'i']
+      let l:map = maparg(l:key, l:mode, 0, 1)
+      if empty(l:map) || !l:map.buffer || l:map.rhs =~# 'Used('
+        continue
+      endif
+      if l:map.expr
+        let l:map.rhs = l:used . string(l:name) . ', ' . l:map.rhs . ')'
+      elseif l:map.rhs =~# '<Cmd>call '
+        let l:map.rhs = substitute(l:map.rhs, '<Cmd>call ', {-> '<Cmd>call ' . l:used . string(l:name) . ', 0) | call '}, '')
+      else
+        " the normal Ctrl-J types the one that counts
+        continue
+      endif
+      call mapset(l:mode, 0, l:map)
+    endfor
+  endfor
+endfunction
+
+function! s:UsedFile() abort
+  return s:NotesDir() . '/.keys-used'
+endfunction
+
+" {since: epoch seconds, keys: {name: times}}, this session included
+function! s:AllUsed() abort
+  let l:all = {'since': localtime(), 'keys': {}}
+  try
+    call extend(l:all, json_decode(join(readfile(s:UsedFile()), '')))
+  catch
+  endtry
+  for [l:name, l:n] in items(s:used)
+    let l:all.keys[l:name] = get(l:all.keys, l:name, 0) + l:n
+  endfor
+  return l:all
+endfunction
+
+function! s:SaveUsed() abort
+  if get(g:, 'jot_notes', 0) && (!empty(s:used) || !filereadable(s:UsedFile()))
+    try
+      call writefile([json_encode(s:AllUsed())], s:UsedFile())
+      let s:used = {}
+    catch
+    endtry
+  endif
+endfunction
+
+function! s:Unused() abort
+  let l:all = s:AllUsed()
+  let l:never = filter(copy(s:shortcuts), '!get(l:all.keys, v:val[0], 0)')
+  let l:rest = sort(filter(copy(s:shortcuts), 'get(l:all.keys, v:val[0], 0)'), {a, b -> l:all.keys[a[0]] - l:all.keys[b[0]]})
+  let l:out = ['NOT USED since ' . strftime('%-m/%-d/%Y', l:all.since) . (empty(l:never) ? ': none' : '')] + map(l:never, '"  " . s:Pad(v:val[0], 12) . v:val[1]')
+  if !empty(l:rest)
+    let l:out += ['', 'USED, the least first'] + map(l:rest, '"  " . s:Pad(v:val[0], 12) . s:Pad(l:all.keys[v:val[0]] . "×", 9) . v:val[1]')
+  endif
+  call s:ShowText(l:out, ' shortcuts · j k scroll · Esc ')
+endfunction
+
+command! JotUnused call s:Unused()
+cnoreabbrev <expr> unused getcmdtype() ==# ':' && getcmdline() ==# 'unused' ? 'JotUnused' : 'unused'
 
 " ── the reminder line ────────────────────────────────────────────────────
 " One line of keys at the bottom, for the mode you are in. :keys turns it off and on.
@@ -2290,6 +2760,7 @@ function! s:MoveNote(from, to) abort
     return
   endif
   call s:Commit()
+  call s:TypingMoved(a:from, a:to)
   if filereadable(undofile(a:from))
     call rename(undofile(a:from), undofile(a:to))
   endif
@@ -2795,7 +3266,8 @@ let s:help = [
       \ '  gQ       insert the copied quote         gf  quotes to find later',
       \ '  gl       your notes: find, move, delete…      gr  with this verse',
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
-      \ '  ]] [[    go to the next, previous point   Ctrl-J  start a new one',
+      \ '  ]]  [[   to the next, previous point   Ctrl-J  start a new one',
+      \ '  gp       to a point by its number: gpII.B.3',
       \ '  za       fold this point   zM fold all   zR open all',
       \ '  zn       fold only this point''s notes   zN  all notes; again to open',
       \ 'WHILE TYPING',
@@ -2806,7 +3278,11 @@ let s:help = [
       \ '  Ctrl-Q   find a quote           Ctrl-T   date and time here',
       \ 'IN A LIST',
       \ '  j k  move    Space  tick    Enter  insert    Esc  cancel',
-      \ '  1-9  tick that footnote    quotes: o ministrybooks.org, v by volume, l later']
+      \ '  1-9  tick that footnote    quotes: o ministrybooks.org, v by volume, l later',
+      \ 'COMMANDS',
+      \ '  :theme colors   :sample to try the keys   :keys the hint line',
+      \ '  :cursor  :selection  shown in the preview, or not',
+      \ '  :typing  speed and time, by speaker   :unused  keys not used yet']
 
 let s:study_help = [
       \ 'STUDY NOTE',
@@ -2827,9 +3303,19 @@ let s:study_help = [
       \ '  g?       there: all the other keys']
 
 function! s:Help() abort
-  let s:tall = popup_create(s:IsStudy() ? s:study_help : s:help, {'title': ' jot keys · :theme colors · :sample to try them · :keys hint line ', 'border': [], 'padding': [0, 1, 0, 1],
+  let s:tall = popup_create(s:IsStudy() ? s:study_help : s:help, {'title': s:IsStudy() ? ' jot keys ' : ' jot keys · j k scroll · in color: not used yet ', 'border': [], 'padding': [0, 1, 0, 1],
         \ 'borderchars': ['─', '│', '─', '│', '┌', '┐', '┘', '└'], 'highlight': 'Normal', 'mapping': 0,
-        \ 'zindex': 300, 'filter': {id, key -> [popup_close(id), 1][1]}})
+        \ 'zindex': 300, 'maxheight': &lines - 2, 'filter': function('s:ScrollKey')})
+  let s:hymn_url = ''
+  if !s:IsStudy() && get(g:, 'jot_notes', 0)
+    highlight default JotUnused ctermfg=208 guifg=#d7772a
+    let l:used = s:AllUsed().keys
+    for [l:name, l:about] in s:shortcuts
+      if !get(l:used, l:name, 0)
+        call win_execute(s:tall, 'call matchadd("JotUnused", ' . string('\C\%(^  \|  \)\zs\V' . escape(l:name, '\') . '\m\ze\%( \|$\)') . ')')
+      endif
+    endfor
+  endif
 endfunction
 
 " ── speaker and hymns ────────────────────────────────────────────────────
@@ -2965,6 +3451,9 @@ endfunction
 function! s:HeaderDone() abort
   call s:Queue()
   call s:Autosave(0)
+  if !empty(s:run)
+    let s:run.line = 0
+  endif
 endfunction
 
 " The last line above the outline
@@ -3057,22 +3546,35 @@ function! s:HymnHere() abort
 endfunction
 
 function! s:OpenWords(hymn) abort
-  let l:lines = split(a:hymn[2], "\n", 1)
-  if a:hymn[2] ==# ''
-    call s:Warn('no words for this one')
+  let s:hymn_url = type(a:hymn.url) == v:t_string ? a:hymn.url : ''
+  if empty(a:hymn.lines)
+    if s:hymn_url ==# ''
+      call s:Warn('no words for this one')
+    else
+      call s:Browse(s:hymn_url)
+    endif
     return
   endif
-  let s:tall = popup_create(l:lines, {'title': ' ' . strcharpart((a:hymn[0] ? a:hymn[0] . ' ' : '') . a:hymn[1], 0, &columns - 30) . ' · j k scroll · Esc ',
+  let s:tall = popup_create(a:hymn.lines, {'title': ' ' . strcharpart(a:hymn.title, 0, &columns - 46) . ' · j k scroll' . (s:hymn_url ==# '' ? '' : ' · o atlcs.app') . ' · Esc ',
         \ 'border': [], 'padding': [0, 2, 0, 2], 'borderchars': ['─', '│', '─', '│', '┌', '┐', '┘', '└'],
         \ 'highlight': 'Normal', 'mapping': 0, 'zindex': 300, 'maxheight': &lines - 4, 'maxwidth': &columns - 8,
         \ 'filter': function('s:ScrollKey')})
+  " it comes from the server's answer, with no key pressed
+  call s:Room()
 endfunction
 
-" j k Ctrl-D Ctrl-U scroll a popup; anything else closes it
+function! s:Browse(url) abort
+  call job_start(['open', a:url])
+endfunction
+
+" j k Ctrl-D Ctrl-U scroll the words, and o opens the hymn in atlcs.app; anything else closes them
 function! s:ScrollKey(id, key) abort
   let l:by = get({'j': 1, "\<Down>": 1, 'k': -1, "\<Up>": -1, "\<C-D>": 8, ' ': 8, "\<C-U>": -8}, a:key, 0)
   if !l:by
     call popup_close(a:id)
+    if a:key ==# 'o' && get(s:, 'hymn_url', '') !=# ''
+      call s:Browse(s:hymn_url)
+    endif
     return 1
   endif
   let l:pos = popup_getpos(a:id)
@@ -3099,15 +3601,15 @@ function! s:OpenHymns(res) abort
   if s:origin != [bufnr('%'), line('.'), getline('.')]
     return
   endif
-  let l:lines = map(copy(a:res.hymns), '(v:val[0] ? v:val[0] . " " : "") . v:val[1]')
+  let l:lines = map(copy(a:res.hymns), '(v:val.n ? v:val.n . " " : "") . v:val.title')
   if empty(l:lines)
     call s:Warn('no hymn has those words')
   elseif a:res.exact
     call s:AddHymns(l:lines)
   else
     let l:items = map(copy(a:res.hymns), '{"on": 0, "note": 1, "ref": "", "mark": "",
-          \ "text": [v:val[1] . (get(v:val, 3, "") ==# "" ? "" : "  · " . v:val[3]), ""] + split(v:val[2], "\n", 1),
-          \ "label": printf("%4s  ", v:val[0] ? v:val[0] : ""), "out": ["Hymn: " . l:lines[v:key]], "hymn": l:lines[v:key]}')
+          \ "text": [v:val.title . (v:val.line ==# "" ? "" : "  · " . v:val.line), ""] + v:val.words,
+          \ "label": printf("%4s  ", v:val.n ? v:val.n : ""), "out": ["Hymn: " . l:lines[v:key]], "hymn": l:lines[v:key]}')
     let l:n = len(l:items)
     call s:ShowPicker(l:items, 0, l:n . (l:n == 60 ? '+' : '') . ' found · Space pick · Enter insert · Esc cancel', '')
   endif
@@ -3216,6 +3718,9 @@ augroup jot
   autocmd!
   autocmd FileType markdown call s:OnFileType()
   autocmd TextChanged,TextChangedI,TextChangedP,CursorMoved,CursorMovedI,BufEnter * call s:Queue()
+  if exists('##ModeChanged')
+    autocmd ModeChanged * call s:Queue()
+  endif
   autocmd BufReadPost,BufWritePost *.md call s:OnDisk()
   autocmd BufWritePre *.md if get(g:, 'jot_notes', 0) && expand('<afile>:p') ==# expand('%:p') | call s:KeepOther() | endif
   if get(g:, 'jot_notes', 0)
@@ -3230,5 +3735,9 @@ augroup jot
   autocmd VimEnter * if get(g:, 'jot_notes', 0) | call timer_start(2000, function('s:LoadAgain'), {'repeat': -1}) | endif
   autocmd VimEnter * if get(g:, 'jot_list', 0) | call timer_start(0, {-> g:jot_list == 3 ? s:Finds() : g:jot_list == 2 ? s:Trash() : s:Notes($JOT_FIND)}) | endif
   autocmd VimEnter * call timer_start(300, {-> [s:CountFinds(), execute('redrawstatus')]})
-  autocmd VimLeavePre * call s:Backup() | call s:Stop()
+  autocmd VimLeavePre * call s:EndRun() | call s:SaveUsed() | call s:Backup() | call s:Stop()
+  if get(g:, 'jot_notes', 0)
+    autocmd InsertCharPre * call s:Typed()
+    autocmd InsertEnter * if !empty(s:run) | let s:run.line = 0 | endif
+  endif
 augroup END

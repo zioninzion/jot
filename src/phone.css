@@ -44,11 +44,16 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
 #sheet textarea { resize: none; min-height: 74px; flex: none; }
 #sheet .buttons { display: flex; gap: 8px; flex: none; }
 #sheet .buttons button { flex: 1; }
+#sheet .buttons a.button { flex: 1; align-self: center; text-align: center; text-decoration: none; color: var(--ref); font: 550 16px var(--ui); }
 .pick { display: flex; gap: 10px; align-items: baseline; padding: 11px 4px; border-bottom: 1px solid var(--faint); font: 16px/1.4 var(--font); cursor: pointer; }
 .pick::before { content: ''; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--dim); border-radius: 5px; align-self: center; }
 .pick.on::before { background: var(--accent); border-color: var(--accent); }
 .pick small { display: block; color: var(--dim); font: 13px/1.4 var(--ui); }
-.words { white-space: pre-wrap; font: 17px/1.6 var(--font); }
+.words { font: 17px/1.6 var(--font); }
+.stanza { display: grid; grid-template-columns: 1.7em 1fr; margin-bottom: 1.1em; }
+.stanza b { color: var(--accent); font-weight: 600; }
+.stanza p { margin: 0; padding-left: 1em; text-indent: -1em; }
+.stanza .deep { padding-left: 2.4em; }
 #sheet .v-body { font: 17px/1.55 var(--font); }
 #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 84px); transform: translateX(-50%); background: var(--panel); border: 1px solid var(--faint); color: var(--fg); padding: 10px 16px; border-radius: 10px; font: 15px var(--ui); z-index: 50; max-width: 86vw; }
 

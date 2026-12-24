@@ -9,10 +9,10 @@ const SONGS = new URL('data/songs.json', import.meta.url);
 // english-hymnal-index.json (song id -> hymnal number).
 const DIR = local('hymns', 'JOT_HYMNS');
 
-/** Chords and markup out of Songbase's lyrics */
-export const words = (s) => s.replace(/\[[^\]\n]*\]/g, '').replace(/^#+\s*/gm, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+/** Chords, capo markings and markup out of Songbase's lyrics */
+export const words = (s) => s.replace(/^(?:(\W*(?:new|original) tune)\b)?.*\bcapo ?(?:\d|five\b).*$\n?/gim, (_, tune) => (tune ? tune + '\n' : '')).replace(/\[[^\]\n]*\]/g, '').replace(/^#+\s*/gm, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 
-/** {'hymns.json': [[number or 0, title, words], ...]}: the hymnal in order, then other English songs */
+/** {'hymns.json': [[number or 0, title, words, Songbase id], ...]}: the hymnal in order, then other English songs */
 export async function hymnFiles(warn) {
   try {
     let list = JSON.parse(await readFile(SONGS, 'utf8').catch(() => 'null'));
@@ -21,12 +21,12 @@ export async function hymnFiles(warn) {
     if (DIR) try {
       const read = async (f) => JSON.parse(await readFile(join(DIR, f), 'utf8'));
       const [songs, { songs: numbers }] = await Promise.all([read('song-index.json'), read('english-hymnal-index.json')]);
-      const titles = songs.filter((s) => s.lang === 'english' || numbers[s.id]).map((s) => [+numbers[s.id] || 0, s.title, '']);
+      const titles = songs.filter((s) => s.lang === 'english' || numbers[s.id]).map((s) => [+numbers[s.id] || 0, s.title, '', s.id]);
       // Songbase itself sometimes lacks a number; its title is better than nothing
       const have = new Set(list?.map((s) => s[0]));
       list = list ? list.concat(titles.filter((s) => s[0] && !have.has(s[0]))) : titles;
     } catch (e) { if (!list) throw e; }
-    list = list.map(([n, title, lyrics]) => [n, title.replace(/\s+/g, ' ').trim(), words(lyrics)])
+    list = list.map(([n, title, lyrics, id]) => [n, title.replace(/\s+/g, ' ').trim(), words(lyrics), id])
       .sort((a, b) => (a[0] || 1e9) - (b[0] || 1e9) || a[1].localeCompare(b[1]));
     return { 'hymns.json': JSON.stringify(list) };
   } catch (e) { warn(`hymns not included (${e.message})`); return {}; }

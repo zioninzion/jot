@@ -8,7 +8,7 @@ import { join, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { noteRefs, tidyRefs, fetchVerses, searchVerseText, setLoader } from './src/bible.js';
 import { searchLibrary } from './library.mjs';
-import { findHymns, hymnOnLine } from './hymn-search.mjs';
+import { findHymns, hymnOnLine, hymnText, hymnUrl } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
 import { findVolumes, readFind, searchFields } from './volumes.mjs';
 import { escHtml } from './src/render.js';
@@ -37,6 +37,12 @@ const server = createServer(async (req, res) => {
     const line = Number(new URL(req.url, 'http://x').searchParams.get('line'));
     if (path === '/toc') console.log('{"toc":1}'); else if (Number.isInteger(line) && line > 0) console.log(JSON.stringify({ goto: line }));
     res.writeHead(204); return res.end();
+  }
+  if (path === '/hymn') { // the link on a Hymn: line
+    const h = await loadHymns().then((list) => hymnOnLine(list, new URL(req.url, 'http://x').searchParams.get('t') || '')).catch(() => null);
+    const to = h && hymnUrl(h);
+    res.writeHead(to ? 302 : 404, to ? { Location: to } : { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(to ? '' : 'jot does not know this hymn');
   }
   if (path === '/ministry') { // ministrybooks.org only takes searches as a form post
     const p = new URL(req.url, 'http://x').searchParams, list = await loadVolumes().catch(() => []);
@@ -109,7 +115,9 @@ createInterface({ input: process.stdin }).on('line', (l) => {
     // on a line that is already complete, show the words instead
     loadHymns().then((list) => {
       const h = msg.words && hymnOnLine(list, msg.hymn);
-      return h ? { words: h } : findHymns(list, msg.hymn);
+      if (h) return { words: { title: `${h[0] || ''} ${h[1]}`.trim(), lines: h[2] ? hymnText(h[2]).split('\n') : [], url: hymnUrl(h) } };
+      const { exact, hymns } = findHymns(list, msg.hymn);
+      return { exact, hymns: hymns.map(([n, title, words, , line = '']) => ({ n, title, line, words: words ? hymnText(words).split('\n') : [] })) };
     }).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
     return;
   }

@@ -81,3 +81,11 @@ body.live.toc { padding-left: var(--toc); }
 #toc li .on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 #toc li .on i { color: var(--accent); }
 #toc .none { padding: 4px 10px; color: var(--dim); }
+
+.live a.hymn { color: inherit; text-decoration: underline dotted color-mix(in srgb, var(--fg) 40%, transparent); text-underline-offset: .2em; }
+.live a.hymn:hover { color: var(--ref); }
+/* :cursor and :selection */
+#caret { position: absolute; z-index: 2; pointer-events: none; border-radius: 2px; background: var(--accent); opacity: .42; }
+#caret.insert { opacity: 1; }
+#caret[hidden] { display: none; }
+::highlight(jot-selection) { background-color: color-mix(in srgb, var(--ref) 32%, transparent); }

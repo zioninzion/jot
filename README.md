@@ -58,6 +58,8 @@ Your folders are at the top of the list, each indented under the one it is in, w
 - **Offline** — Pins, reading position, verse highlights, toolbar preferences and recent snapshots are local to this device. After the initial download, **Quote** searches your synced Mac quote folder, quoted excerpts and cached Bible footnotes. Mac version history and direct PDF generation need a connection. Formatted HTML, copying and device printing work offline.
 - **Hardware keyboard** — In reading mode use `gO`, `gb`, `gB`, `za`, `zM`, `zR`, `/`, `i` and `g?`. In the editor use Tab and Shift-Tab, Ctrl-J for the next point, Ctrl-L for a verse, Ctrl-F for a footnote, Ctrl-Q for quotes, Ctrl-T for time and Ctrl-D for margins. Esc finishes editing. Some browsers reserve shortcuts.
 
+**From the Mac to the phone.** `gy` then `a` in Vim opens the note you are in on the phone: open jot there within ten minutes (or have it open), and it goes to that note. This does what AirDrop would; iOS does not hand AirDropped files to a web app, and the note syncs anyway. When another Mac serves the phone, the note first has to reach that Mac.
+
 After changing the code, `npm run build` is enough for the page; the server restarts by itself when its own files change. On another Mac that runs `jot phone`, `bin/update` gets the newest version. If the two Macs share the jot folder through Syncthing, `dist/` included, run `bin/jot phone` there once instead: new builds then arrive by themselves, and git should only be used on one of the Macs.
 
 ## Vim and the preview in one window
@@ -102,7 +104,7 @@ bin/jot pdf "Dec Semi 27" --outline
 bin/jot html campus/romans                # a web page instead (a folder works too)
 ```
 
-In the web page, click a heading or a point to close or open what is under it. **Hide notes** leaves only the outline (in a study note, only the questions). Printed, everything is open. Keys:
+In the web page, click a heading or a point to close or open what is under it. **Hide notes** leaves only the outline (in a study note, only the questions); what stands above the first point is hidden too, except the scripture reading, and **Collapse all** does the same. Printed, everything is open. Keys:
 
 - `j` `k` or `↓` `↑` move between the points, `g` and `G` go to the first and last
 - `h` or `←` closes a point, then goes to the one above it; `l` or `→` opens it, then goes into it
@@ -134,7 +136,7 @@ bin/jot folder      # show the notes folder in Finder
 
 To attach a note to a word, press `Ctrl-F` after typing it, or `gn` with the cursor on it. That marks the word (`This¹`) and starts `Note 1:` under the point. You can also type `^1` yourself; it becomes `¹` when you press the key. The same key goes back from the note to the word, and from a mark to its note. Numbers restart at each point, and adding a mark between two others renumbers the rest.
 
-In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `Enter` again clears it for a note. On an empty point, `Tab` / `Shift-Tab` move it down / up a level. `Ctrl-J` starts the next point from a note line, and from normal mode too. In normal mode `]]` and `[[` go to the next and previous point (`3]]` three on).
+In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `Enter` again clears it for a note. On an empty point, `Tab` / `Shift-Tab` move it down / up a level. `Ctrl-J` starts the next point from a note line, and from normal mode too. In normal mode `]]` and `[[` go to the next and previous point (`3]]` three on). `gp` goes to a point by its number: `gpII.B.3`. The cursor goes along as you type and stops there once no longer number begins that way; `Enter` stops earlier, `Esc` goes back. (Vim's own `gp`, a kind of paste, is not available in notes.)
 
 `gl` shows the same list inside Vim: `Enter` opens, `/` finds, `n` starts a new note, `r` renames, `m` moves to a folder inside the notes folder, `h` shows earlier versions and brings one back, `d` deletes it, after asking (see Trash below), `t` shows the trash. `gr` lists the notes that mention the verse at the cursor.
 
@@ -176,11 +178,17 @@ The quote folder is `~/jot-quotes` (`$JOT_QUOTES`). `gQ` writes to `saved.md`; a
 
 `gd` puts the date and time at the top of the note; `Ctrl-T` while typing inserts them at the cursor (`g:jot_date` sets the format).
 
-`gs` asks for the speaker and `gh` for the hymns sung (`499`, `499 1159`, or words from the title). Both go at the top of the note, under a title or date, and leave the cursor where it was. While typing, `Ctrl-L` on a `Speaker:` or `Hymn:` line does the same for that line. `gR` writes the `Scripture Reading:` line below them, or changes it: `eph 1:3-6; rom 8:29` becomes `Eph. 1:3-6; Rom. 8:29`. That line stays in view when `gO` or `zN` hides the notes. When someone else takes over partway through, `gS` adds a `Speaker:` line with the time at the cursor. From there on, `gs` changes that speaker; above it, the earlier one. For a known speaker, initials are enough: `gs`, `rk`, `Enter`. A first or last name in lowercase works too, `rk, em` gives two speakers, `+em` adds one to those already there, and unknown initials ask for the full name once. Names are kept in `~/jot-notes/.speakers`, one per line; `Samuel Carter = sam` adds an acronym of your own. `Ctrl-L` or `K` on a finished `Hymn:` line shows the words, and `gh` searches titles first, then the words. They come from Songbase: `npm run songs`, then `npm run build`. They are kept in `data/`, which is gitignored, because many are copyrighted.
+`gs` asks for the speaker and `gh` for the hymns sung (`499`, `499 1159`, or words from the title). Both go at the top of the note, under a title or date, and leave the cursor where it was. While typing, `Ctrl-L` on a `Speaker:` or `Hymn:` line does the same for that line. `gR` writes the `Scripture Reading:` line below them, or changes it: `eph 1:3-6; rom 8:29` becomes `Eph. 1:3-6; Rom. 8:29`. That line stays in view when `gO` or `zN` hides the notes. When someone else takes over partway through, `gS` adds a `Speaker:` line with the time at the cursor. From there on, `gs` changes that speaker; above it, the earlier one. For a known speaker, initials are enough: `gs`, `rk`, `Enter`. A first or last name in lowercase works too, `rk, em` gives two speakers, `+em` adds one to those already there, and unknown initials ask for the full name once. Names are kept in `~/jot-notes/.speakers`, one per line; `Samuel Carter = sam` adds an acronym of your own. `Ctrl-L` or `K` on a finished `Hymn:` line shows the words, without chords and capo markings; there `o` opens the hymn in [atlcs.app](https://atlcs.app), as does a click on the line in the preview. `gh` searches titles first, then the words. They come from Songbase: `npm run songs`, then `npm run build`. They are kept in `data/`, which is gitignored, because many are copyrighted.
 
 While typing an ordinary note under an outline point, press `Ctrl-D` to move just that paragraph to the left margin. Press it again to restore the usual indentation. The `< ` prefix is saved in the source and hidden in the preview and exports.
 
-Press `gO` (capital O) to show only the outline in the preview, including nested points. Press it again to restore notes, verses and folds.
+Press `gO` (capital O) to show only the outline in the preview, including nested points. Meanwhile `j` and `k` go from point to point. Press it again to restore notes, verses and folds.
+
+`:cursor` shows Vim's cursor in the preview, and `:selection` what is selected; the same command again hides it. jot remembers both.
+
+**Typing data.** `:typing` shows when you began and ended, how long you typed and how fast (WPM), for each speaker in this note and in all notes. Text counts for the speaker whose `Speaker:` line is above it. Breaks over five minutes are left out of the time, and pauses over five seconds out of the typing time. Only numbers are kept, never the text, in `~/jot-notes/.typing`; it is written when the speaker or the note changes, after a break and at the end, so it takes no noticeable time or battery. `:typing off` stops it. Typing on the phone is not counted.
+
+**Shortcuts you do not use.** `g?` shows in color the keys you have not used yet, and `:unused` lists them, then the others with how often you used them.
 
 Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.
 

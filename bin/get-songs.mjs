@@ -9,7 +9,7 @@ if (!res.ok) throw new Error(`songbase.life answered ${res.status}`);
 const { songs, books } = await res.json();
 const numbers = books?.find((b) => b.slug === 'english_hymnal')?.songs;
 if (!(songs?.length > 1000) || !numbers) throw new Error('songbase.life sent something unexpected; nothing was changed');
-const list = songs.filter((s) => s.lang === 'english' || numbers[s.id]).map((s) => [+numbers[s.id] || 0, s.title, s.lyrics || '']);
+const list = songs.filter((s) => s.lang === 'english' || numbers[s.id]).map((s) => [+numbers[s.id] || 0, s.title, s.lyrics || '', s.id]);
 const dir = fileURLToPath(new URL('../data/', import.meta.url));
 await mkdir(dir, { recursive: true });
 await writeFile(dir + 'songs.json.new', JSON.stringify(list));

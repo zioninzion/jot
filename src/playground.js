@@ -690,12 +690,14 @@ async function paper(lines, { verses: withVerses, notes = true }) {
 }
 function share() {
   const study = isStudy(cur), options = study ? [['c', 'copy, formatted'], ['p', 'PDF'], ['h', 'handout, questions only']] : [['c', 'copy, formatted'], ['h', 'HTML file'], ['p', 'PDF'], ['v', 'PDF with the verses'], ['o', 'PDF, outline only']];
+  options.push(['a', 'open on the phone']);
   const box = el('div', 'pick'), list = el('div', 'pick-list');
   const press = async (key) => {
     const hit = options.find((o) => o[0] === key.toLowerCase());
     used(`gy then ${key}`);
     back();
     if (!hit) return used(key);
+    if (key === 'a') return say('In jot, the app on your phone goes to this note when it is next in view.');
     let lines = linesOf();
     if (study && key === 'h') { lines = [`# ${title(cur)}`, ...blocks(lines).filter((b) => b.kind === 'q' && b.text).map((b) => `${/\d+/.exec(b.label)[0]}. ${b.text}`)]; if (lines.length < 2) return say('no questions yet'); }
     const html = await paper(lines, { verses: key === 'v', notes: key !== 'o' });
@@ -759,7 +761,7 @@ function themeValue() {
 function help() {
   page(isStudy(cur) ? 'Study keys' : 'jot keys', (isStudy(cur)
     ? [['go', 'to the outline and back'], ['ga', 'where it is answered'], ['gA', 'a study note on a point'], ['gd', 'a new session'], ['Ctrl-J', 'next question'], ['gy', 'share']]
-    : [['gd · gs · gh · gR', 'date, speaker, hymns, scripture reading'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['gC', 'the outline beside the preview'], ['zn · zN', 'fold only the notes'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
+    : [['gd · gs · gh · gR', 'date, speaker, hymns, scripture reading'], ['gn', 'note on this word'], ['K', 'verses and footnotes'], ['gb · gB', 'verses in the preview'], ['Q · gQ · gf', 'quotes'], ['gl · gr', 'your notes; with this verse'], ['go · ga · gA', 'study'], ['gO · za · zM · zR', 'outline only, folds'], ['gC', 'the outline beside the preview'], ['zn · zN', 'fold only the notes'], ['gp', 'to a point by its number'], ['gy', 'share'], ['Enter · Tab · Ctrl-J', 'points, while typing']])
     .map(([k, t]) => `<div><code>${k}</code> ${t}</div>`).join(''));
 }
 function quit() {
@@ -806,6 +808,16 @@ function setup() {
     Vim.mapCommand(keys, 'action', 'jot' + keys, {}, { context: 'normal' });
   }
   const contents = () => page('Outline', parseOutline(view.state.doc).items.map((i) => `<div style="padding-left:${i.depth * 16}px">${i.rank > 6 ? escHtml(i.marker) + ' ' : ''}${escHtml(i.text)}</div>`).join('') || 'No points yet');
+  action('gp', () => prompt('Go to point (II.B.3):', (path) => {
+    const want = path.replace(/[()\s]/g, '').replace(/\.$/, '').toLowerCase(), pathOf = (i) => (i.parent?.rank > 6 ? pathOf(i.parent) + '.' : '') + i.marker.replace(/\W/g, '').toLowerCase();
+    const hit = parseOutline(view.state.doc).items.find((i) => i.rank > 6 && pathOf(i) === want);
+    if (hit) goLine(hit.line); else say('no such point');
+  }));
+  const only = (name, text) => { ex('Jot' + name, 'Jot' + name, () => say(text)); ex(name.toLowerCase(), name.toLowerCase(), () => say(text)); };
+  only('Cursor', 'In jot, this shows Vim’s cursor in the preview, or hides it.');
+  only('Selection', 'In jot, this shows in the preview what is selected in Vim, or not.');
+  only('Typing', 'In jot, this lists typing speed and time for each speaker. Practice is not counted.');
+  only('Unused', 'In jot, this lists the shortcuts you have not used yet. Practice is not counted.');
   action('gC', contents); ex('Outline', 'Outline', contents);
   action('zn', () => foldNotes(view, false, isStudy(cur) && BLOCK)); action('zN', () => foldNotes(view, true, isStudy(cur) && BLOCK));
   action('zM', () => foldPoints(view)); action('zR', () => unfoldAll(view));

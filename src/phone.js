@@ -10,7 +10,7 @@ import { studyInto, looseHtml } from './studyview.js';
 import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER, READING } from './study.js';
 import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
-import { findHymns, hymnOnLine } from '../hymn-search.mjs';
+import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
 import { verseQuery, findVerse } from '../verse-search.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -93,7 +93,9 @@ async function sync() {
     }
     const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
-    apply(await r.json(), sent);
+    const answer = await r.json();
+    apply(answer, sent);
+    openSent(answer.open);
     failed = false; reached = Date.now();
   } catch (e) {
     if (/signed in/.test(e.message)) say(e.message);
@@ -101,6 +103,14 @@ async function sync() {
   }
   busy = false; flying = new Set(); status();
   if (again) syncSoon(300);
+}
+
+/** The Mac asked for a note to be open here (gy, then a). Not in the middle of something: the next sync asks again */
+function openSent(o) {
+  if (!o || o.at === look.sent || !notes.has(o.path) || writing || choosing || touching || !$('#sheet').hidden) return;
+  look.sent = o.at; prefs();
+  if (open !== o.path) go(o.path);
+  say('From your Mac');
 }
 
 function apply(r, sent) {
@@ -770,10 +780,11 @@ async function verses(text, line) {
 }
 let hymnList;
 const allHymns = () => (hymnList ||= fetch('/hymns.json').then((r) => r.json()).catch(() => { hymnList = null; throw new Error('The hymns are not on this phone yet; open jot once near your Mac'); }));
+const hymnHtml = (h) => stanzas(h[2]).map(({ label, lines }) => `<div class="stanza"><b>${label}</b><div>${lines.map((l) => `<p${l.deep ? ' class="deep"' : ''}>${escHtml(l.text)}</p>`).join('')}</div></div>`).join('');
 async function words(text) {
   try {
     const h = hymnOnLine(await allHymns(), text.trim());
-    if (h?.[2]) sheet(`${h[0] || ''} ${h[1]}`.trim(), `<div class="fields words">${escHtml(h[2])}</div><div class="buttons"><button type="button" class="main" data-close>Close</button></div>`);
+    if (h?.[2]) sheet(`${h[0] || ''} ${h[1]}`.trim(), `<div class="fields words">${hymnHtml(h)}</div><div class="buttons">${hymnUrl(h) ? `<a class="button" href="${hymnUrl(h)}" target="_blank" rel="noreferrer">Open in atlcs.app</a>` : ''}<button type="button" class="main" data-close>Close</button></div>`);
     else say('No words for that hymn');
   } catch (e) { say(e.message); }
 }
@@ -1021,7 +1032,7 @@ function insertHymn() {
   choose('Hymns', '499, or words from it', '', async (q) => {
     if (!q) return '';
     const { exact, hymns } = findHymns(await allHymns(), q);
-    return hymns.length ? hymns.map((h) => ({ label: `${h[0] || ''} ${h[1]}`.trim(), more: h[3], value: `${h[0] || ''} ${h[1]}`.trim(), on: exact })) : 'No hymn has those words';
+    return hymns.length ? hymns.map((h) => ({ label: `${h[0] || ''} ${h[1]}`.trim(), more: h[4], value: `${h[0] || ''} ${h[1]}`.trim(), on: exact })) : 'No hymn has those words';
   }, (got, at) => put(ed.hymns(at, got)), true);
 }
 function insertReading() {

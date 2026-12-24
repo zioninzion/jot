@@ -153,6 +153,14 @@ async function act({ op, path, to, files = [], id, ids = [] }) {
 const purge = () => oneAtATime(() => trash.purge()).catch((e) => console.error(e));
 setInterval(purge, 6 * 3600e3);
 
+/** The note to open, from `gy` then `a` in Vim during the last ten minutes, or null */
+async function sent() {
+  try {
+    const { path, at } = JSON.parse(await readFile(join(NOTES, '.on-phone'), 'utf8'));
+    return isNote(path) && Math.abs(Date.now() / 1000 - at) < 600 ? { path, at } : null;
+  } catch { return null; }
+}
+
 let last = Promise.resolve();
 const oneAtATime = (fn) => (last = last.catch(() => {}).then(fn));
 
@@ -197,7 +205,7 @@ async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
   for (const r of results) if (r.rev) have[r.path] = r.copy ? null : r.rev;
   for (const [path, n] of all) if (have[path] !== n.rev) notes.push({ path, rev: n.rev, text: n.text });
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
-  return { quoteStamp: await quoteStamp().catch(() => null), results, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes() };
+  return { quoteStamp: await quoteStamp().catch(() => null), results, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
 }
 
 /* the app's own files */

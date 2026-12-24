@@ -2,17 +2,28 @@ import './glass.js';
 // Browser side of the Vim live preview.
 import { render, escHtml } from './render.js';
 import { studyInto, looseHtml } from './studyview.js';
-import { versesHtml } from './verses.js';
+import { placeCard, versesHtml } from './verses.js';
+import { align, selected } from './cursor.js';
 import { parseQuery, fetchVerses } from './bible.js';
+import { hymnUrl } from '../hymn-search.mjs';
 
 const $ = (s) => document.querySelector(s);
 const doc = $('#doc');
 let shown = []; // signature of each rendered line
 let current = null, source = [], column = 0;
 
+/** A Hymn: line opens the hymn in atlcs.app */
+function hymnLink(line, html) {
+  const m = /^\s*hymns?:\s*(\S.*?)\s*$/i.exec(line), number = m && /^\d+(?=\s+\D|$)/.exec(m[1])?.[0];
+  if (!m || (!number && /^\d/.test(m[1]))) return html;
+  const to = number ? hymnUrl([+number]) : '/hymn?t=' + encodeURIComponent(m[1]);
+  return html.replace(/^(\w+:\s*)(.*)$/, (_, label, name) => `${label}<a class="hymn" href="${to}" target="_blank" rel="noreferrer" title="Open in atlcs.app">${name}</a>`);
+}
+
 function draw(lines) {
   source = lines;
   const next = render(lines);
+  next.forEach((b, i) => { b.html = hymnLink(lines[i], b.html); });
   const sigs = next.map((b) => b.cls + '|' + b.indent + '|' + b.html);
   // only touch the lines between the unchanged top and the unchanged bottom
   let a = 0, z = 0;
@@ -60,28 +71,64 @@ function fold(ranges) {
 
 // Source columns count Unicode characters. Use the rendered length to account
 // for hidden markup, then measure the wrapped row, excluding attached material.
-function cursorRow(el, line) {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  let length = 0;
+function textOf(el) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
   for (let node; (node = walker.nextNode());) {
     if (node.parentElement.closest('.vs, .st')) break;
     nodes.push(node);
-    length += node.length;
   }
-  const prefix = [...line].slice(0, column).join('');
-  const fraction = prefix.length / Math.max(1, line.length - 1);
-  let offset = Math.min(length - 1, Math.round(fraction * length));
-  for (const node of nodes) {
-    if (offset < node.length) {
-      const range = document.createRange();
-      range.setStart(node, offset);
-      range.setEnd(node, offset + 1);
-      return range.getBoundingClientRect();
-    }
-    offset -= node.length;
-  }
+  return { nodes, text: nodes.map((n) => n.data).join('') };
 }
+/** The characters from..to of the text a line shows */
+function rangeIn(nodes, from, to) {
+  const range = document.createRange();
+  let at = 0, begun = false;
+  for (const node of nodes) {
+    if (!begun && from < at + node.length) { range.setStart(node, from - at); begun = true; }
+    if (begun && to <= at + node.length) { range.setEnd(node, to - at); return range; }
+    at += node.length;
+  }
+  return null;
+}
+const columnIn = (line, map) => map[[...line].slice(0, column).join('').length] ?? map.at(-1);
+function cursorRow(el, line) {
+  const { nodes, text } = textOf(el);
+  if (!text) return;
+  const at = Math.min(text.length - 1, columnIn(line, align(line, text)));
+  return rangeIn(nodes, at, at + 1)?.getBoundingClientRect();
+}
+
+/* :cursor and :selection: Vim's own, over the text */
+let marks = {}, insert = false, selection = null, cursorLine = 0;
+const caret = $('#caret');
+function drawCaret() {
+  const el = doc.children[cursorLine - 1];
+  caret.hidden = !(marks.cursor && el && el.offsetParent);
+  if (caret.hidden) return;
+  const { nodes, text } = textOf(el), line = source[cursorLine - 1] || '', at = text ? columnIn(line, align(line, text)) : 0;
+  const box = el.getBoundingClientRect(), style = getComputedStyle(el), size = parseFloat(style.fontSize);
+  let left = box.left + parseFloat(style.paddingLeft), top = box.top, height = Math.min(box.height, size * 1.6), width = size * .5;
+  if (text) {
+    // past the last character, the place right after it
+    const end = at >= text.length, r = rangeIn(nodes, end ? text.length - 1 : at, end ? text.length : at + 1)?.getBoundingClientRect();
+    if (r) { left = end ? r.right : r.left; top = r.top; height = r.height; if (!end && r.width > 1) width = r.width; }
+  }
+  caret.classList.toggle('insert', insert);
+  Object.assign(caret.style, { left: left + scrollX + 'px', top: top + scrollY + 'px', height: height + 'px', width: (insert ? 2 : width) + 'px' });
+}
+function drawSelection() {
+  if (!window.Highlight || !CSS.highlights) return;
+  const ranges = [];
+  if (marks.selection && selection) for (const [n, a, z] of selected(selection, source)) {
+    const el = doc.children[n - 1];
+    if (!el) continue;
+    const { nodes, text } = textOf(el), map = align(source[n - 1], text), from = map[a], to = Math.max(map[z], Math.min(from + 1, text.length));
+    const range = to > from && rangeIn(nodes, from, to);
+    if (range) ranges.push(range);
+  }
+  if (ranges.length) CSS.highlights.set('jot-selection', new Highlight(...ranges)); else CSS.highlights.delete('jot-selection');
+}
+new ResizeObserver(drawCaret).observe(doc); // verses opened, the text size changed
 
 /* the outline beside the note: headings and points. Vim says whether it is shown, and moves when one is clicked */
 let entries = [];
@@ -162,6 +209,7 @@ function refresh() {
   $('output[for=size]').value = $('#size').value + ' px';
   $('output[for=margin]').value = $('#margin').value + '%';
   if (current) follow([...doc.children].indexOf(current) + 1);
+  drawCaret();
 }
 $('#size').oninput = (e) => { size = e.target.valueAsNumber; refresh(); };
 $('#margin').oninput = (e) => { margin = e.target.valueAsNumber; refresh(); };
@@ -182,6 +230,12 @@ function options(o) {
     root.style.setProperty('--w', '100vw');
   }
   if (o.spacing) root.style.setProperty('--lh', parseFloat(o.spacing));
+  // the Mac app gives its title bar the color of the page
+  const swatch = document.createElement('i');
+  swatch.style.color = 'var(--bg)';
+  document.body.append(swatch);
+  window.webkit?.messageHandlers?.preview?.postMessage({ page: getComputedStyle(swatch).color });
+  swatch.remove();
 }
 
 const es = new EventSource('/events');
@@ -198,7 +252,12 @@ es.onmessage = (e) => {
   if (m.lines || m.toc) drawToc();
   if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
   if (m.folds) fold(m.folds);
-  if (m.line) { column = m.column ?? 0; follow(m.line); }
+  if (m.line) { column = m.column ?? 0; follow(m.line); column = m.column ?? 0; }
+  if (m.marks) marks = m.marks;
+  if (m.insert !== undefined) insert = !!m.insert;
+  if (m.sel !== undefined) selection = m.sel || null;
+  if (m.line) cursorLine = m.away ? 0 : m.line; // away: in the study note, which is not shown itself
+  drawCaret(); drawSelection();
   if (m.bible) toggleVerses(m.bible);
 };
 
@@ -247,12 +306,7 @@ async function showVerses(el) {
     if (want !== el) return;
     pop.innerHTML = `<div class="v-body">${html}</div>`;
     pop.hidden = false;
-    const r = el.getBoundingClientRect(), w = Math.min(560, innerWidth - 24);
-    pop.style.width = w + 'px';
-    pop.style.left = Math.max(12, Math.min(r.left, innerWidth - w - 12)) + 'px';
-    const below = r.bottom + 260 < innerHeight;
-    pop.style.top = below ? r.bottom + 8 + 'px' : '';
-    pop.style.bottom = below ? '' : innerHeight - r.top + 8 + 'px';
+    placeCard(pop, el.getBoundingClientRect());
   };
   place(head + '<div class="v-load">loading…</div>');
   try {

@@ -13,7 +13,7 @@ import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from 
 import { showState } from './vimstate.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
-import { versesHtml } from './verses.js';
+import { placeCard, versesHtml } from './verses.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -508,13 +508,10 @@ function showVersePopup(ref, anchorPos) {
   pop.replaceChildren(body, h('div', { class: 'pop-foot', html: '<b>i</b> insert below · <b>a</b> insert inline · <b>y</b> copy · <b>Esc</b> close' }));
   pop.hidden = false;
   const c = anchorPos != null && view.coordsAtPos(anchorPos);
-  const W = Math.min(560, window.innerWidth - 24);
-  pop.style.width = W + 'px';
-  pop.style.left = Math.max(12, Math.min((c ? c.left : window.innerWidth / 2 - W / 2), window.innerWidth - W - 12)) + 'px';
-  if (c && c.bottom + 260 < window.innerHeight) { pop.style.top = c.bottom + 8 + 'px'; pop.style.bottom = ''; }
-  else { pop.style.top = ''; pop.style.bottom = Math.max(12, window.innerHeight - (c ? c.top - 8 : window.innerHeight / 2)) + 'px'; }
-  popState = { ref, body, anchorPos };
-  renderVerses(body, ref);
+  const place = () => placeCard(pop, c || { left: window.innerWidth / 2 - 280, top: 40, bottom: 40 });
+  const mine = popState = { ref, body, anchorPos };
+  place();
+  renderVerses(body, ref).then(() => { if (popState === mine) place(); });
 }
 function closePopup() { $('#pop').hidden = true; popState = null; }
 

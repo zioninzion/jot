@@ -161,6 +161,7 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     for v in [term, preview] { v.navigationDelegate = self; v.uiDelegate = self; v.underPageBackgroundColor = NSColor(white: 0.08, alpha: 1); v.setValue(false, forKey: "drawsBackground") }
     window.backgroundColor = .windowBackgroundColor
     window.titlebarSeparatorStyle = .none
+    window.titlebarAppearsTransparent = true
     if #available(macOS 26.0, *) { installPreviewTools() }
     titles = preview.observe(\.title) { [weak self] v, _ in self?.window?.title = v.title.flatMap { $0.isEmpty ? nil : $0.replacingOccurrences(of: ".md", with: "") } ?? "jot" }
     JotWindow.all.append(self)
@@ -241,7 +242,10 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
   // messages from the terminal page
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
     // a point was clicked in the outline: the keys go on to Vim
-    if m.name == "preview" { window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()"); return }
+    if m.name == "preview" {
+      if let page = (m.body as? [String: Any])?["page"] as? String { return dress(page) }
+      window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()"); return
+    }
     guard let d = m.body as? [String: Any] else { return }
     if let c = d["cell"] as? Double, c > 4 { cell = c; layout() }
     if let r = d["room"] as? String { return room(r) }
@@ -252,6 +256,14 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     else if let cols = d["cols"] as? Int, let rows = d["rows"] as? Int {
       if d["ready"] != nil && pty == nil { run(cols, rows) } else { pty?.resize(cols: cols, rows: rows) }
     }
+  }
+  /// The title bar takes the color of the page, and its title one that can be read on it. page: rgb(1, 2, 3)
+  func dress(_ page: String) {
+    let n = page.split { !$0.isNumber && $0 != "." }.compactMap { Double($0) }
+    guard page.hasPrefix("rgb"), n.count >= 3 else { return }
+    window?.backgroundColor = NSColor(srgbRed: n[0] / 255, green: n[1] / 255, blue: n[2] / 255, alpha: 1)
+    window?.appearance = NSAppearance(named: n[0] * 0.3 + n[1] * 0.59 + n[2] * 0.11 < 128 ? .darkAqua : .aqua)
+    preview.underPageBackgroundColor = window?.backgroundColor
   }
   // ── the height of the strip ──
   /// Lines of the note to show; dragging the divider changes it

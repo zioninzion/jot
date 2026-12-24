@@ -10,7 +10,7 @@
 "   :cursor        Vim's cursor in the preview, off or on (:JotCursor); :selection for the selection
 "   :typing        typing speed and time, by speaker (:JotTyping); :typing off stops counting
 "   :unused        shortcuts not used yet (:JotUnused)
-"   :abbrevs       words typed out that have an abbreviation (:JotAbbrevs)
+"   :abbrevs       words typed out that have an abbreviation (:JotAbbrevs); :abbrevs off: do not show it under them
 "   :sample        a throwaway sample note to try the keys on (:JotSample)
 "
 " Options (set in ~/.vimrc):
@@ -2483,10 +2483,10 @@ command! -nargs=? JotTyping call s:Typing(<q-args>)
 cnoreabbrev <expr> typing getcmdtype() ==# ':' && getcmdline() ==# 'typing' ? 'JotTyping' : 'typing'
 
 " ── words typed out that have an abbreviation ─────────────────────────────
-" Every word typed in full is counted in memory. Only at the end, or for :abbrevs, are they looked up
-" in the abbreviation file ($JOT_ABBREV or ~/.abbrev.vim), and only those with a shorter abbreviation
-" are kept: in .typed-out-MAC in the notes folder, one file for each Mac, so that syncing loses none.
-" :typing off stops this too.
+" Every word typed in full is counted in memory, and its abbreviation shows under it for a moment
+" (:abbrevs off hides that). At the end, or for :abbrevs, those with a shorter one in the abbreviation
+" file ($JOT_ABBREV or ~/.abbrev.vim) are kept: in .typed-out-MAC in the notes folder, one file for
+" each Mac, so that syncing loses none. :typing off stops all of this.
 let s:words = {}
 " the word being typed: its line, first column, the column after it, and characters in a row not from the keyboard
 let s:word = {}
@@ -2535,36 +2535,96 @@ function! s:WordEnd(...) abort
   let l:text = matchstr(strpart(getline(l:w.line), l:w.from - 1, a:0 ? max([0, a:1 - l:w.from]) : 99999), '^\%(' . s:between . '\@!.\)\+')
   if strchars(l:text) > 1
     let s:words[l:text] = get(s:words, l:text, 0) + 1
+    let l:word = s:abbrevs.ready && s:hints ? s:Known(s:abbrevs.short, l:text) : ''
+    if l:word !=# ''
+      " not from here: no window may be opened while a character is on its way in
+      call timer_start(0, function('s:Hint', [s:abbrevs.short[l:word], l:w.buf, l:w.line, l:w.from + stridx(l:text, l:word)]))
+    endif
   endif
 endfunction
 
-" {word: its shortest abbreviation}, for single words that it makes shorter
-function! s:Shorter() abort
-  let l:file = empty($JOT_ABBREV) ? expand('~/.abbrev.vim') : $JOT_ABBREV
-  let l:all = {}
-  for l:line in filereadable(l:file) ? readfile(l:file) : []
-    let l:p = split(l:line)
-    " a later line for the same abbreviation wins, as in Vim
-    if len(l:p) > 2 && l:p[0] =~# '^i\=\%(nore\)\=ab\a*$'
-      let l:all[l:p[1]] = len(l:p) == 3 ? l:p[2] : ''
-    endif
-  endfor
-  let l:out = {}
-  for [l:short, l:word] in items(l:all)
-    let l:n = strchars(l:short)
-    if l:n < strchars(l:word) && (!has_key(l:out, l:word) || l:n < strchars(l:out[l:word]) || (l:n == strchars(l:out[l:word]) && l:short <# l:out[l:word]))
-      let l:out[l:word] = l:short
-    endif
-  endfor
-  return l:out
+" The abbreviation, right under the word, or above it on the last line of the window
+let s:hints = !filereadable(s:NotesDir() . '/.abbrevs-off')
+let s:hint = 0
+function! s:Hint(short, buf, line, col, timer) abort
+  if a:buf != bufnr('%') || !exists('*popup_create')
+    return
+  endif
+  let l:at = screenpos(win_getid(), a:line, a:col)
+  if !l:at.row
+    return
+  endif
+  call popup_close(s:hint)
+  highlight default JotAbbrev cterm=bold ctermfg=16 ctermbg=208 gui=bold guifg=#1c1c1c guibg=#e8893a
+  let l:under = l:at.row < win_screenpos(0)[0] + winheight(0) - 1
+  let s:hint = popup_create(' ' . a:short . ' ', {'line': l:at.row + (l:under ? 1 : -1), 'col': l:at.col, 'highlight': 'JotAbbrev', 'time': 1800, 'zindex': 40, 'wrap': 0})
 endfunction
 
-" Those of s:words that have an abbreviation: without the punctuation around them, else as they are
+" short: {word: its shortest abbreviation}, for single words that it makes shorter. The file can have
+" many thousands of lines, so while someone may be typing it is read a few hundred at a time
+let s:abbrevs = {'time': -2, 'ready': 0, 'lines': [], 'all': {}, 'items': [], 'short': {}}
+function! s:AbbrevFile() abort
+  return empty($JOT_ABBREV) ? expand('~/.abbrev.vim') : $JOT_ABBREV
+endfunction
+
+function! s:OpenAbbrevs() abort
+  let l:file = s:AbbrevFile()
+  let s:abbrevs = {'time': getftime(l:file), 'ready': 0, 'lines': filereadable(l:file) ? readfile(l:file) : [], 'all': {}, 'items': [], 'short': {}}
+endfunction
+
+function! s:ReadAbbrevs(count) abort
+  let l:a = s:abbrevs
+  if !empty(l:a.lines)
+    for l:line in remove(l:a.lines, 0, min([a:count, len(l:a.lines)]) - 1)
+      let l:p = split(l:line)
+      " a later line for the same abbreviation wins, as in Vim
+      if len(l:p) > 2 && l:p[0] =~# '^i\=\%(nore\)\=ab\a*$'
+        let l:a.all[l:p[1]] = len(l:p) == 3 ? l:p[2] : ''
+      endif
+    endfor
+    let l:a.items = empty(l:a.lines) ? items(l:a.all) : []
+  elseif !empty(l:a.items)
+    for [l:short, l:word] in remove(l:a.items, 0, min([a:count, len(l:a.items)]) - 1)
+      let l:n = strchars(l:short)
+      if l:n < strchars(l:word) && (!has_key(l:a.short, l:word) || l:n < strchars(l:a.short[l:word]) || (l:n == strchars(l:a.short[l:word]) && l:short <# l:a.short[l:word]))
+        let l:a.short[l:word] = l:short
+      endif
+    endfor
+  endif
+  let l:a.ready = empty(l:a.lines) && empty(l:a.items)
+endfunction
+
+function! s:AbbrevsLater(timer) abort
+  if s:abbrevs.time == -2
+    call s:OpenAbbrevs()
+  endif
+  call s:ReadAbbrevs(600)
+  if s:abbrevs.ready
+    call timer_stop(a:timer)
+  endif
+endfunction
+
+" All of them now, read again if the file has changed
+function! s:Shorter() abort
+  if s:abbrevs.time != getftime(s:AbbrevFile())
+    call s:OpenAbbrevs()
+  endif
+  while !s:abbrevs.ready
+    call s:ReadAbbrevs(100000)
+  endwhile
+  return s:abbrevs.short
+endfunction
+
+" The word in a text that has an abbreviation: without the punctuation around it, else as it is; or none
+function! s:Known(shorter, text) abort
+  let l:bare = substitute(a:text, '^[[:punct:]“”‘’]\+\|[[:punct:]“”‘’…]\+$', '', 'g')
+  return has_key(a:shorter, l:bare) ? l:bare : has_key(a:shorter, a:text) ? a:text : ''
+endfunction
+
 function! s:TypedOut(shorter) abort
   let l:out = {}
   for [l:text, l:n] in items(s:words)
-    let l:bare = substitute(l:text, '^[[:punct:]“”‘’]\+\|[[:punct:]“”‘’…]\+$', '', 'g')
-    let l:word = has_key(a:shorter, l:bare) ? l:bare : has_key(a:shorter, l:text) ? l:text : ''
+    let l:word = s:Known(a:shorter, l:text)
     if l:word !=# ''
       let l:out[l:word] = get(l:out, l:word, 0) + l:n
     endif
@@ -2606,7 +2666,17 @@ function! s:EndWords() abort
   endif
 endfunction
 
-function! s:Abbrevs() abort
+function! s:Abbrevs(word) abort
+  if a:word ==# 'off' || a:word ==# 'on'
+    let s:hints = a:word ==# 'on'
+    if s:hints
+      call delete(s:NotesDir() . '/.abbrevs-off')
+    else
+      call writefile([], s:NotesDir() . '/.abbrevs-off')
+    endif
+    echo 'jot: abbreviations are ' . (s:hints ? '' : 'not ') . 'shown under words typed out'
+    return
+  endif
   call s:WordEnd()
   let l:shorter = s:Shorter()
   if empty(l:shorter)
@@ -2638,10 +2708,10 @@ function! s:Abbrevs() abort
     let l:out = ['TYPED OUT since ' . strftime('%-m/%-d/%Y', l:since) . '   ' . l:sum . ' keys more than their abbreviations', '  ' . s:Pad('Word', 24) . s:Pad('Type', 12) . s:Pad('Times', 8) . 'Keys']
           \ + map(l:rows, '"  " . s:Pad(v:val.word, 24) . s:Pad(v:val.short, 12) . s:Pad(v:val.n, 8) . v:val.keys')
   endif
-  call s:ShowText(l:out, ' abbreviations · j k scroll · Esc ')
+  call s:ShowText(l:out, ' abbreviations · :abbrevs off hides them while typing · Esc ')
 endfunction
 
-command! JotAbbrevs call s:Abbrevs()
+command! -nargs=? JotAbbrevs call s:Abbrevs(<q-args>)
 cnoreabbrev <expr> abbrevs getcmdtype() ==# ':' && getcmdline() ==# 'abbrevs' ? 'JotAbbrevs' : 'abbrevs'
 
 " ── which shortcuts are used ─────────────────────────────────────────────
@@ -3903,6 +3973,8 @@ augroup jot
   if get(g:, 'jot_notes', 0)
     autocmd InsertCharPre * call s:Typed() | call s:Word()
     autocmd InsertLeave * call s:WordEnd()
+    autocmd CursorMovedI * if !empty(s:word) && s:word.line != line('.') | call s:WordEnd() | endif
+    autocmd VimEnter * if s:typing | call timer_start(10, function('s:AbbrevsLater'), {'repeat': -1}) | endif
     autocmd InsertEnter * if !empty(s:run) | let s:run.line = 0 | endif
   endif
 augroup END

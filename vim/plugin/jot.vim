@@ -2543,11 +2543,20 @@ function! s:WordEnd(...) abort
   endif
 endfunction
 
-" The abbreviation, right under the word, or above it on the last line of the window
+" The abbreviation, right under the word, or above it on the last line of the window. Also in the preview
 let s:hints = !filereadable(s:NotesDir() . '/.abbrevs-off')
 let s:hint = 0
 function! s:Hint(short, buf, line, col, timer) abort
-  if a:buf != bufnr('%') || !exists('*popup_create')
+  if a:buf != bufnr('%')
+    return
+  endif
+  if s:Running() && !s:IsStudy()
+    " the preview must have the word before its abbreviation can go under it
+    call timer_stop(s:timer)
+    call s:Flush(0)
+    call s:Send({'hint': {'short': a:short, 'line': a:line, 'column': strchars(strpart(getline(a:line), 0, a:col - 1))}})
+  endif
+  if !exists('*popup_create')
     return
   endif
   let l:at = screenpos(win_getid(), a:line, a:col)

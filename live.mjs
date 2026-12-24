@@ -149,8 +149,8 @@ createInterface({ input: process.stdin }).on('line', (l) => {
       .catch((e) => console.log(JSON.stringify({ error: e.message })));
     return;
   }
-  // gb and gB: a one-time order to the page, not something for a page that opens later
-  if (msg.bible) { for (const c of clients) send(c, msg); return; }
+  // gb and gB, and the abbreviation of a word: a one-time order to the page, not something for a page that opens later
+  if (msg.bible || msg.hint) { for (const c of clients) send(c, msg); return; }
   Object.assign(state, msg);
   for (const c of clients) send(c, msg);
 }).on('close', () => process.exit(0));

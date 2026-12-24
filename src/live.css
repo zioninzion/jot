@@ -88,4 +88,8 @@ body.live.toc { padding-left: var(--toc); }
 #caret { position: absolute; z-index: 2; pointer-events: none; border-radius: 2px; background: var(--accent); opacity: .42; }
 #caret.insert { opacity: 1; }
 #caret[hidden] { display: none; }
+/* the abbreviation of a word that was typed out */
+#hint { position: absolute; z-index: 3; pointer-events: none; padding: 1px 8px; border-radius: 7px; background: #e8893a; color: #1c1c1c; font: 700 max(13px, calc(var(--size) * .68))/1.35 var(--ui); animation: hint 1.8s ease-out forwards; }
+#hint[hidden] { display: none; }
+@keyframes hint { from, to { opacity: 0; } 8%, 80% { opacity: 1; } }
 ::highlight(jot-selection) { background-color: color-mix(in srgb, var(--ref) 32%, transparent); }

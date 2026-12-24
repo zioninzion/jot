@@ -116,6 +116,21 @@ function drawCaret() {
   caret.classList.toggle('insert', insert);
   Object.assign(caret.style, { left: left + scrollX + 'px', top: top + scrollY + 'px', height: height + 'px', width: (insert ? 2 : width) + 'px' });
 }
+/* the abbreviation of a word that was just typed out, under it for a moment, or above it at the bottom */
+const hint = $('#hint');
+hint.addEventListener('animationend', () => { hint.hidden = true; });
+function showHint({ short, line, column: at }) {
+  const el = doc.children[line - 1], src = source[line - 1];
+  hint.hidden = true;
+  if (!el?.offsetParent || !src) return;
+  const { nodes, text } = textOf(el), from = align(src, text)[[...src].slice(0, at).join('').length];
+  const r = from < text.length && rangeIn(nodes, from, from + 1)?.getBoundingClientRect();
+  if (!r) return;
+  hint.textContent = short;
+  hint.hidden = false; // hidden before: the animation begins again
+  const under = r.bottom + hint.offsetHeight + 4 <= innerHeight;
+  Object.assign(hint.style, { left: Math.min(r.left, document.documentElement.clientWidth - hint.offsetWidth - 8) + scrollX + 'px', top: (under ? r.bottom : r.top - hint.offsetHeight) + scrollY + 'px' });
+}
 function drawSelection() {
   if (!window.Highlight || !CSS.highlights) return;
   const ranges = [];
@@ -258,6 +273,7 @@ es.onmessage = (e) => {
   if (m.sel !== undefined) selection = m.sel || null;
   if (m.line) cursorLine = m.away ? 0 : m.line; // away: in the study note, which is not shown itself
   drawCaret(); drawSelection();
+  if (m.hint) showHint(m.hint);
   if (m.bible) toggleVerses(m.bible);
 };
 

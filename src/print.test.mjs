@@ -83,6 +83,10 @@ test('notes, speaker and hymns can be hidden, the scripture reading cannot', asy
   assert.match(out, /<p class="t"[^>]*>Speaker: Al/);
   assert.match(out, /<p class="t"[^>]*>Hymn: 1/);
   assert.match(out, /<p style[^>]*>Scripture Reading: Eph/);
+  const intro = webPage([{ lines: ['# T', '12/23/2026', 'Opening words', '> a verse', '', 'I. One'] }], 'T');
+  for (const t of ['12/23/2026', 'Opening words', 'a verse']) assert.match(intro, new RegExp(`<p class="t"[^>]*>${t}`));
+  // without an outline there is nothing to leave
+  assert.doesNotMatch(webPage([{ lines: ['# T', 'Only words'] }], 'T'), /<p class="t"/);
   assert.match(out, /<p class="s"[^>]*>Scripture Reading: Rom/);
   assert.match(out, /<p class="i" tabindex="-1"[^>]*>A\./);
   new Function(/<script>([^]*)<\/script>/.exec(out)[1]); // it parses

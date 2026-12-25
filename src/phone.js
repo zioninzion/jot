@@ -1104,6 +1104,7 @@ function sheet(title, html, submit, cancel) {
   };
   $('#sheet').hidden = false;
   held = touching;
+  if (held) holdStill();
   for (const screen of document.querySelectorAll('body > section')) screen.inert = true;
   form.setAttribute('role', 'dialog');
   form.setAttribute('aria-modal', 'true');
@@ -1142,6 +1143,24 @@ $('#sheet').onclick = (e) => { if (e.target === $('#sheet')) cancelSheet(); };
 let touching = false, held = false;
 document.addEventListener('pointerdown', () => { touching = true; held = false; }, true);
 for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { touching = false; }, true);
+// iOS would also select the word that is now under that finger: nothing can be selected until it lifts.
+// iOS may report the lift late, or only as cancelled, so what it selected goes away then too
+function holdStill() {
+  const body = document.body, ends = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+  const clear = () => { const s = window.getSelection(); if (s?.rangeCount && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) s.removeAllRanges(); };
+  let timer;
+  const done = () => {
+    clear(); body.classList.remove('held'); clearTimeout(timer);
+    document.removeEventListener('selectionchange', clear);
+    document.removeEventListener('pointerdown', done, true);
+    for (const t of ends) document.removeEventListener(t, lift, true);
+  };
+  const lift = () => { clearTimeout(timer); timer = setTimeout(done, 400); };
+  clear(); body.classList.add('held');
+  document.addEventListener('selectionchange', clear);
+  document.addEventListener('pointerdown', done, true);
+  for (const t of ends) document.addEventListener(t, lift, true);
+}
 $('#sheet').addEventListener('click', (e) => { if (held && e.detail) { e.preventDefault(); e.stopPropagation(); } held = false; }, true);
 
 // A menu always closes before the selected action can open a new sheet.

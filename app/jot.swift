@@ -742,6 +742,9 @@ let delegate = App()
 @main enum Main {
   static func main() {
     signal(SIGPIPE, SIG_IGN) // desk.mjs may be gone when it is asked
+    // macOS would replace what an abbreviation wrote once more, without looking at capitals: r2 -> II -> I'm
+    let abbrev = ProcessInfo.processInfo.environment["JOT_ABBREV"] ?? NSHomeDirectory() + "/.abbrev.vim"
+    if FileManager.default.fileExists(atPath: abbrev) { UserDefaults.standard.register(defaults: ["WebAutomaticTextReplacementEnabled": false]) }
     #if TEST
     let app = TestApplication.shared
     #else

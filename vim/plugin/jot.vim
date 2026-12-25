@@ -2428,7 +2428,9 @@ endfunction
 " Each character only adds to s:run, in memory. A run ends when the note or the speaker changes,
 " after five minutes without typing, and at the end; then it is one line in .typing in the notes folder:
 " began, last (both in epoch seconds), seconds spent typing, characters that stayed, speaker, note,
-" characters typed by hand (not by an abbreviation), corrections. The last two are missing in old lines.
+" characters typed by hand (not by an abbreviation), corrections, where (app and terminal are Vim, click is the Mac
+" app without it, phone), and the Mac. The last four, or two, are missing in old lines. typing.mjs writes the same
+" lines for what is not typed in Vim, which src/typing.js counts in the same way.
 " Pauses over five seconds are not typing time. :typing shows it, :typing off stops it.
 let s:run = {}
 let s:pause = 5.0
@@ -2696,7 +2698,7 @@ function! s:EndRun() abort
     let l:r.speaker = l:at ? s:SpeakerName(getline(l:at)) : ''
   endif
   try
-    call writefile([join([l:r.began, l:r.last, printf('%.1f', l:r.active), l:r.chars, tr(l:r.speaker, "\t", ' '), s:InNotes(l:r.note), l:r.hand, l:r.fixes], "\t")], s:TypingFile(), 'a')
+    call writefile([join([l:r.began, l:r.last, printf('%.1f', l:r.active), l:r.chars, tr(l:r.speaker, "\t", ' '), s:InNotes(l:r.note), l:r.hand, l:r.fixes, empty($JOT_WINDOW) ? 'terminal' : 'app', s:Mac()], "\t")], s:TypingFile(), 'a')
   catch
     call s:Warn('typing data not saved: ' . v:exception)
   endtry
@@ -2713,10 +2715,12 @@ function! s:InNotes(path) abort
   return stridx(l:path, l:dir) == 0 ? l:path[len(l:dir):] : l:path
 endfunction
 
+" In the order they were typed: those from the phone are written down later
 function! s:Runs() abort
   let l:lines = filereadable(s:TypingFile()) ? readfile(s:TypingFile()) : []
-  return map(filter(map(l:lines, 'split(v:val, "\t", 1)'), 'len(v:val) >= 6'),
-        \ '{"began": str2nr(v:val[0]), "last": str2nr(v:val[1]), "active": str2float(v:val[2]), "chars": str2nr(v:val[3]), "speaker": v:val[4], "note": v:val[5], "hand": str2nr(get(v:val, 6, "0")), "fixes": str2nr(get(v:val, 7, "0"))}')
+  let l:runs = map(filter(map(l:lines, 'split(v:val, "\t", 1)'), 'len(v:val) >= 6'),
+        \ '{"began": str2nr(v:val[0]), "last": str2nr(v:val[1]), "active": str2float(v:val[2]), "chars": str2nr(v:val[3]), "speaker": v:val[4], "note": v:val[5], "hand": str2nr(get(v:val, 6, "0")), "fixes": str2nr(get(v:val, 7, "0")), "app": get(v:val, 8, ""), "mac": get(v:val, 9, "")}')
+  return sort(l:runs, {a, b -> a.began - b.began})
 endfunction
 
 " A renamed or moved note keeps its data
@@ -2746,7 +2750,7 @@ function! s:TypingRows(runs, first) abort
   for l:r in a:runs
     let l:name = l:r.speaker ==# '' ? '(no speaker)' : l:r.speaker
     if !has_key(l:all, l:name)
-      let l:all[l:name] = {'began': l:r.began, 'time': 0, 'active': 0.0, 'chars': 0, 'notes': {}}
+      let l:all[l:name] = {'began': l:r.began, 'time': 0, 'active': 0.0, 'chars': 0, 'keyboard': [0, 0.0], 'notes': {}}
       call add(l:order, l:name)
     endif
     let l:a = l:all[l:name]
@@ -2754,11 +2758,14 @@ function! s:TypingRows(runs, first) abort
     let l:a.active += l:r.active
     let l:a.chars += l:r.chars
     let l:a.notes[l:r.note] = 1
+    if l:r.app !=# 'phone'
+      let l:a.keyboard = [l:a.keyboard[0] + l:r.chars, l:a.keyboard[1] + l:r.active]
+    endif
   endfor
   let l:out = []
   for l:name in l:order
     let l:a = l:all[l:name]
-    let l:wpm = s:Wpm(l:a.chars, l:a.active)
+    let l:wpm = s:Wpm(l:a.keyboard[0], l:a.keyboard[1])
     call add(l:out, '  ' . s:Pad(l:name, 24) . s:Pad(a:first ==# 'Began' ? trim(strftime('%-I:%M %p', l:a.began)) : len(l:a.notes), 10)
           \ . s:Pad(s:Minutes(l:a.time), 13) . s:Pad(s:Minutes(l:a.active), 13) . s:Pad(l:a.chars, 12) . l:wpm)
   endfor
@@ -2789,7 +2796,9 @@ function! s:Report() abort
   endfor
   let l:none = {'active': 0.0, 'chars': 0, 'hand_active': 0.0, 'hand': 0, 'fixes': 0, 'used': 0, 'missed': 0, 'bursts': [0, 0, 0, 0]}
   let l:habits = {}
-  for l:r in s:Runs()
+  let l:runs = s:Runs()
+  " thumbs are not compared with a keyboard: the phone is only in BY APP
+  for l:r in filter(copy(l:runs), 'v:val.app !=# "phone"')
     let l:w = s:Week(l:weeks, strftime('%Y-%m-%d', l:r.began), l:none)
     let l:w.active += l:r.active
     let l:w.chars += l:r.chars
@@ -2817,7 +2826,7 @@ function! s:Report() abort
       endfor
     endfor
   endfor
-  if empty(l:weeks)
+  if empty(l:weeks) && empty(l:runs)
     call s:ShowText([s:typing ? 'Nothing typed yet.' : 'Typing data is off; :typing on starts it.'], ' typing report · Esc ')
     return
   endif
@@ -2831,6 +2840,7 @@ function! s:Report() abort
           \ . s:Pad(l:w.hand ? printf('%.1f in 100', 100.0 * l:w.fixes / l:w.hand) : '–', 14)
           \ . (l:chances ? printf('%d of %d (%d%%)', l:w.used, l:chances, 100 * l:w.used / l:chances) : '–')]
   endfor
+  let l:out += s:AppRows(l:runs)
 
   let l:rows = filter(reverse(sort(keys(l:weeks))), 'l:weeks[v:val].bursts[0]')[:7]
   if !empty(l:rows)
@@ -2881,9 +2891,41 @@ function! s:Report() abort
   let l:out += empty(l:first) || empty(l:old) && empty(l:earlier) ? [] : ['  New: ' . join(l:first, ' · ')]
   let l:out += ['', 'WPM is the text that stayed, with what abbreviations wrote; By hand is only what you typed.',
         \ 'Corrections are for each 100 characters typed by hand, when you go back and type on from there.',
+        \ 'The phone is only in BY APP. Bursts, habits, letter pairs and what follows them are from Vim alone.',
         \ 'Bursts are by hand too, and have 10 characters or more; those columns are for one burst.',
         \ 'Under a speaker, speed also follows how fast they speak.']
   call s:ShowText(l:out, ' typing report · j k scroll · Esc ')
+endfunction
+
+" All that was typed in each app, and on each Mac when there is more than one
+let s:apps = [['app', 'Vim, Mac app'], ['terminal', 'Vim, terminal'], ['click', 'Click and type'], ['phone', 'Phone'], ['', 'Vim, before this was kept']]
+function! s:AppRows(runs) abort
+  let l:macs = uniq(sort(filter(map(copy(a:runs), 'v:val.app ==# "phone" ? "" : v:val.mac'), 'v:val !=# ""')))
+  let l:all = {}
+  for l:r in a:runs
+    let l:key = l:r.app . "\t" . (l:r.app ==# 'phone' || len(l:macs) < 2 ? '' : l:r.mac)
+    if !has_key(l:all, l:key)
+      let l:all[l:key] = {'active': 0.0, 'chars': 0, 'hand_active': 0.0, 'hand': 0, 'fixes': 0}
+    endif
+    let l:a = l:all[l:key]
+    let l:a.active += l:r.active
+    let l:a.chars += l:r.chars
+    if l:r.hand
+      let l:a.hand_active += l:r.active
+      let l:a.hand += l:r.hand
+      let l:a.fixes += l:r.fixes
+    endif
+  endfor
+  let l:wide = len(l:macs) < 2 ? 28 : 46
+  let l:out = []
+  for [l:app, l:name] in s:apps
+    for l:key in filter(sort(keys(l:all)), 'split(v:val, "\t", 1)[0] ==# l:app')
+      let [l:a, l:mac] = [l:all[l:key], split(l:key, "\t", 1)[1]]
+      let l:out += ['  ' . s:Pad(l:name . (l:mac ==# '' ? '' : ' · ' . l:mac), l:wide) . s:Pad(s:Minutes(l:a.active), 13) . s:Pad(l:a.chars, 12)
+            \ . s:Pad(s:Wpm(l:a.chars, l:a.active), 7) . s:Pad(s:Wpm(l:a.hand, l:a.hand_active), 10) . (l:a.hand ? printf('%.1f in 100', 100.0 * l:a.fixes / l:a.hand) : '–')]
+    endfor
+  endfor
+  return empty(l:out) ? [] : ['', 'BY APP, since the beginning', '  ' . s:Pad('Where', l:wide) . s:Pad('Typing', 13) . s:Pad('Characters', 12) . s:Pad('WPM', 7) . s:Pad('By hand', 10) . 'Corrections'] + l:out
 endfunction
 
 " What was done three times or more, the most frequent first
@@ -2944,7 +2986,7 @@ function! s:Typing(word) abort
     let l:out += ['THIS NOTE   ' . strftime('%-m/%-d/%Y %-I:%M %p', l:here[0].began) . ' – ' . strftime(l:days, l:last)] + s:TypingRows(l:here, 'Began') + ['']
   endif
   let l:out += empty(l:runs) ? [s:typing ? 'Nothing typed yet.' : 'Typing data is off; :typing on starts it.'] : ['ALL NOTES'] + s:TypingRows(l:runs, 'Notes')
-  let l:out += empty(l:runs) ? [] : ['', 'Time leaves out breaks over 5 minutes; typing leaves out pauses over 5 seconds.', 'WPM counts five characters as a word.']
+  let l:out += empty(l:runs) ? [] : ['', 'Time leaves out breaks over 5 minutes; typing leaves out pauses over 5 seconds.', 'WPM counts five characters as a word, and leaves out the phone; :typing report has that by itself.']
   call s:ShowText(l:out, ' typing · :typing report for more · :typing off stops counting · Esc ')
 endfunction
 

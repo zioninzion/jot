@@ -2,20 +2,13 @@
 // (edit.js); each is one change that touches only the lines it has to.
 import { indentLess, indentMore } from '@codemirror/commands';
 import { Facet } from '@codemirror/state';
-import { enter, insertBelow, shift, shiftPoint } from './edit.js';
+import { change, enter, insertBelow, shift, shiftPoint } from './edit.js';
 import { parseOutline } from './outline.js';
+
+export { change };
 
 /** On while the editor has no Vim, so everything typed is text */
 export const plain = Facet.define({ combine: (v) => v.some(Boolean) });
-
-/** The change that makes a text into another */
-export function change(a, b) {
-  let from = 0, end = 0;
-  const most = Math.min(a.length, b.length);
-  while (from < most && a[from] === b[from]) from++;
-  while (end < most - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return { from, to: a.length - end, insert: b.slice(from, b.length - end) };
-}
 
 /** Run a function of edit.js on the note, in place of what is selected */
 function run({ state, dispatch }, fn, userEvent) {

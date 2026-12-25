@@ -10,10 +10,11 @@ import { forget, keep, recover } from './rescue.js';
 import SAMPLE from '../sample-outline.md?raw';
 import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
-import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
+import { abbrevExtension, byKey, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
 import { showState } from './vimstate.js';
 import { change, plain, plainKeys, putBelow } from './plain.js';
 import * as desk from './desk.js';
+import { counter } from './typing.js';
 import { merge, movedTo } from './merge.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
@@ -174,6 +175,19 @@ function setVim(on) {
 /** Whether what is typed now goes into the note */
 const typing = () => !S.vim || getCM(view).state.vim.insertMode;
 
+// Typing in the Mac app is counted with what is typed in Vim (:typing there); in a browser it is not
+let sending = Promise.resolve();
+const count1 = desk.mac && counter((run) => { sending = desk.typed([run]).catch((e) => console.error(e)); },
+  (note) => (note === cur.id ? view.state.doc.toString().split('\n') : null));
+function counted(tr) {
+  if (!tr.docChanged || !tr.isUserEvent('input.type')) return;
+  const { doc } = tr.startState, all = [];
+  tr.changes.iterChanges((from, to, _, __, text) => all.push({ from, to, text: text.toString() }));
+  const [{ from, to, text }] = all, line = doc.lineAt(from);
+  if (all.length > 1 || !text || text.includes('\n')) return;
+  count1.typed({ note: cur.id, line: line.number - 1, before: line.text.slice(0, from - line.from), rest: line.text.slice(to - line.from), text, hand: tr.annotation(byKey) });
+}
+
 const extensions = () => [
   abbrevExtension,
   keysNow.of(keysFor(S.vim)),
@@ -188,6 +202,7 @@ const extensions = () => [
   verseHover,
   keymap.of([...historyKeymap, ...defaultKeymap]),
   EditorView.updateListener.of((u) => {
+    if (count1) u.transactions.forEach(counted);
     if (u.docChanged) { newSession = false; lastDocChange = Date.now(); dirty = true; scheduleSave(450); markDirty(); }
     else if (u.selectionSet || u.transactions.some((t) => t.effects.length)) scheduleSave(2000);
     if (u.docChanged || u.selectionSet) scheduleOutline();
@@ -1147,6 +1162,8 @@ async function saved() {
   await saveNow();
   await desk.notes.idle();
   if (dirty) await saveNow();
+  count1.end();
+  await sending;
   return !dirty;
 }
 let root = '';

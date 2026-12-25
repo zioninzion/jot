@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ABBREV } from './abbrev-path.mjs';
 import { searchLibrary } from './library.mjs';
 import { change, hash, read } from './notes.mjs';
+import { record } from './typing.mjs';
 import { titleOf } from './src/edit.js';
 import { escHtml } from './src/render.js';
 import { NOTES, inside, isNote, purge, put as toTrash } from './trash.mjs';
@@ -77,6 +78,7 @@ export const ops = {
     await writeFile(file, `<!doctype html><meta charset="utf-8"><title>Searching…</title><form method="post" accept-charset="utf-8" action="https://www.ministrybooks.org/search/">${fields}</form><script>document.forms[0].submit()</script>`);
     run('/usr/bin/open', [file]);
   },
+  typed: ({ runs }) => record(runs, 'click'),
   reveal: async ({ path }) => { run('/usr/bin/open', path && await read(path) !== null ? ['-R', join(NOTES, path)] : [NOTES]); },
 };
 

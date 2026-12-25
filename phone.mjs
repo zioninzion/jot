@@ -15,6 +15,7 @@ import { gzip } from 'node:zlib';
 import { change as edit, hash, read, write as put } from './notes.mjs';
 import * as trash from './trash.mjs';
 import { NOTES, inside, isNote } from './trash.mjs';
+import * as typing from './typing.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url)), DIST = join(ROOT, 'dist');
 const PORT = +process.env.PORT || 4749;
@@ -113,6 +114,8 @@ async function themes() {
 }
 
 /** Deletes, moves and what is done in the trash, in the order they were made on the phone */
+const study = (p) => p.replace(/(\.study)?\.md$/, '.study.md');
+const typingMoved = (to) => typing.moved(to).catch((e) => console.error(e)); // the note did move
 const did = new Map(); // key -> error, in case an answer got lost and they are sent again
 async function act({ op, path, to, files = [], id, ids = [] }) {
   if (op === 'delete') {
@@ -121,9 +124,9 @@ async function act({ op, path, to, files = [], id, ids = [] }) {
     if (files.some((f, i) => now[i] !== null && now[i] !== f.text && hash(now[i]) !== f.base)) throw new Error('it also changed on the Mac, so it was not deleted');
     for (const [i, f] of files.entries()) if (typeof f.text === 'string' && now[i] !== f.text) await write(f.path, f.text); // edits not sent before
     await trash.put(path);
-  } else if (op === 'move') await trash.move(path, to);
+  } else if (op === 'move') { if (await trash.move(path, to)) await typingMoved((p) => (p === path ? to : p === study(path) ? study(to) : p)); }
   else if (op === 'mkdir') await trash.makeDir(path);
-  else if (op === 'movedir') await trash.moveDir(path, to);
+  else if (op === 'movedir') { if (await trash.moveDir(path, to)) await typingMoved((p) => (p.startsWith(path + '/') ? to + p.slice(path.length) : p)); }
   else if (op === 'restore') await trash.restore(id);
   else if (op === 'rmdir') await trash.removeDir(path);
   else if (op === 'remove') for (const x of ids) await trash.remove(x);
@@ -170,7 +173,7 @@ async function quoteStamp() {
   return hash(JSON.stringify(await Promise.all(files.map(async f => [f, (await stat(join(quoteDir, f))).mtimeMs]))));
 }
 
-async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
+async function sync({ have = {}, changes = [], ideas = [], ops = [], typed = [] }) {
   const results = [], doneIdeas = [], doneOps = [];
   for (const o of ops) {
     if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
@@ -180,11 +183,12 @@ async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
   }
   for (const c of changes) results.push(await change(c).catch((e) => ({ path: c.path, error: e.message })));
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
+  const counted = await typing.record(typed, 'phone').then(() => true, (e) => { console.error(e); return false; });
   const all = await allNotes(), notes = [];
   for (const r of results) if (r.rev) have[r.path] = r.copy || r.sent ? null : r.rev;
   for (const [path, n] of all) if (have[path] !== n.rev) notes.push({ path, rev: n.rev, text: n.text });
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
-  return { quoteStamp: await quoteStamp().catch(() => null), results, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
+  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
 }
 
 /* the app's own files */

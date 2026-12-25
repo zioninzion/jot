@@ -1,6 +1,6 @@
 // Vim-style insert-mode abbreviations (:iabbrev) for CodeMirror 6 + codemirror-vim.
 import { EditorView, showPanel } from '@codemirror/view';
-import { Prec, StateField, StateEffect, RangeSet, RangeValue } from '@codemirror/state';
+import { Annotation, Prec, StateField, StateEffect, RangeSet, RangeValue } from '@codemirror/state';
 import { getCM, Vim } from '@replit/codemirror-vim';
 import { plain } from './plain.js';
 
@@ -91,6 +91,9 @@ export const rawPanel = showPanel.of((view) => {
   return { dom, update: (u) => { if (u.docChanged || u.selectionSet) render(u.state); } };
 });
 
+/** On an expansion: how many characters of it were typed (what ended the abbreviation) */
+export const byKey = Annotation.define();
+
 let literalNext = false;
 const insertMode = (view) => {
   if (view.state.facet(plain)) return true;
@@ -109,6 +112,7 @@ export function expandAtCursor(view, suffix = '') {
     changes: { from: m.from, to: sel.head, insert: m.rhs + suffix },
     effects: m.rhs ? addExp.of({ from: m.from, to: m.from + m.rhs.length, lhs, rhs: m.rhs }) : [], // positions in the new doc
     selection: { anchor: m.from + m.rhs.length + suffix.length },
+    annotations: byKey.of(suffix.length),
     userEvent: 'input.type.abbrev', // joinable: stays in the same undo step as the insert session
   });
   return true;

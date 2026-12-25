@@ -17,6 +17,15 @@ const split = ({ text, at }) => {
 };
 const join = (lines, n, col = lines[n].length) => ({ text: lines.join('\n'), at: lines.slice(0, n).reduce((s, l) => s + l.length + 1, 0) + col });
 
+/** The change that makes a text into another */
+export function change(a, b) {
+  let from = 0, end = 0;
+  const most = Math.min(a.length, b.length);
+  while (from < most && a[from] === b[from]) from++;
+  while (end < most - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return { from, to: a.length - end, insert: b.slice(from, b.length - end) };
+}
+
 /** Rank of each line: 0 none, 1-6 headings, 10+ points. The empty point at line n counts too. */
 function ranks(lines, n = -1) {
   const src = lines.map((l, i) => (i === n && EMPTY.test(l) ? l.trimEnd() + ' \u2060' : l));
@@ -168,7 +177,7 @@ function addHeader(s, lines, at, add) {
   lines.splice(at, 0, ...put);
   return join(lines, n >= at ? n + put.length : n, col);
 }
-const topEnd = (lines) => { const i = ranks(lines).findIndex((r) => r > 1); return i < 0 ? lines.length : i; };
+export const topEnd = (lines) => { const i = ranks(lines).findIndex((r) => r > 1); return i < 0 ? lines.length : i; };
 
 export const addDate = (s, now) => {
   const { lines } = split(s), first = /^#\s/.test(lines[0]) ? 1 : 0;

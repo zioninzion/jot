@@ -11,6 +11,7 @@ import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf,
 import { movedTo } from './merge.js';
 import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
+import { counter, typedIn } from './typing.js';
 import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
 import { verseQuery, findVerse } from '../verse-search.mjs';
 import { bestLine, byTitle, parse, prepare, rank, score } from './rank.js';
@@ -72,6 +73,12 @@ function setText(path, text) {
   syncSoon();
 }
 
+/* ── how much is typed here, for :typing on the Mac ── */
+let typed = []; // runs the Mac does not have yet
+try { typed = JSON.parse(localStorage.getItem('jot-typed')) || []; } catch {}
+const keepTyped = () => { try { localStorage.setItem('jot-typed', JSON.stringify(typed = typed.slice(-1000))); } catch {} };
+const typing = counter((run) => { typed.push(run); keepTyped(); syncSoon(); }, (path) => (path === writing ? $('#text').value.split('\n') : null));
+
 /* ── syncing ── */
 let flying = new Set(); // keys of the ops being sent
 let busy = false, again = false, soon, reached = 0, failed = false;
@@ -89,15 +96,16 @@ async function sync() {
   if (busy) { again = true; return; }
   busy = true; again = false; status();
   try {
-    const have = {}, changes = [], sent = new Map(), sentIdeas = [...ideas], sentOps = [...ops];
+    const have = {}, changes = [], sent = new Map(), sentIdeas = [...ideas], sentOps = [...ops], sentTyped = [...typed];
     flying = new Set(sentOps.map((o) => o.key));
     for (const n of notes.values()) {
       if (n.base) have[n.path] = n.base;
       if (n.dirty) { changes.push({ path: n.path, base: n.base, was: n.was, text: n.text }); sent.set(n.path, n.text); }
     }
-    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
+    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, typed: sentTyped, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
     const answer = await r.json();
+    if (answer.typed && sentTyped.length) { typed = typed.filter((t) => !sentTyped.includes(t)); keepTyped(); }
     apply(answer, sent);
     openSent(answer.open);
     failed = false; reached = Date.now();
@@ -184,10 +192,10 @@ function apply(r, sent) {
     if (n && !n.dirty && n.text !== box.value) { const at = movedTo(box.value, n.text, box.selectionStart); box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
   } else if (notes.has(open)) drawNote(); else show('home');
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else sync(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { typing.end(); leave(); } else sync(); });
 addEventListener('online', () => sync());
 addEventListener('offline', () => { failed = true; status(); });
-addEventListener('pagehide', () => { if (open) prefs(); leave(); });
+addEventListener('pagehide', () => { if (open) prefs(); typing.end(); leave(); });
 setInterval(() => { if (!document.hidden) sync(); }, 15000);
 $('#sync').onclick = () => sync();
 
@@ -649,6 +657,8 @@ function relocate(names) {
     notes.delete(p); drop('notes', p);
     notes.set(n.path, n); save('notes', { ...n });
   }
+  // a new object, so that one being sent under the old name is not taken for it
+  if (typed.some((t) => names[t.note])) { typed = typed.map((t) => (names[t.note] ? { ...t, note: names[t.note] } : t)); keepTyped(); }
   prefs(); save('kv', versions, 'versions');
 }
 function moveTo(path, dir, name = path.split('/').pop()) {
@@ -883,7 +893,7 @@ function write(at) {
   $('#mini').hidden = !look.preview; refreshEditor();
   fit();
 }
-function finish() { keep(); box.blur(); writing = null; }
+function finish() { typing.end(); keep(); box.blur(); writing = null; }
 $('#done').onclick = () => {
   const n = box.value.slice(0, box.selectionStart).split('\n').length;
   finish();
@@ -916,6 +926,12 @@ function refreshEditor() {
     followCaret(box);
   });
 }
+// one character is typed; more at once is the keyboard's correction, a suggestion, a swipe or dictation
+function countTyped(e) {
+  if (!writing || !/^insert(Text|CompositionText|FromComposition|ReplacementText|DictationResult)$/.test(e.inputType)) return;
+  const t = typedIn(before.text, box.value);
+  if (t) typing.typed({ note: writing, ...t });
+}
 box.addEventListener('beforeinput', (e) => {
   if ((e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') && box.selectionStart === box.selectionEnd && !isStudy(writing)) {
     e.preventDefault();
@@ -923,7 +939,7 @@ box.addEventListener('beforeinput', (e) => {
     put(ed.enter(before));
   }
 });
-box.addEventListener('input', () => { remember(before); before = state(); keep(); refreshEditor(); });
+box.addEventListener('input', (e) => { countTyped(e); remember(before); before = state(); keep(); refreshEditor(); });
 document.addEventListener('selectionchange', () => { if (writing && document.activeElement === box && box.value === before.text) { before = state(); refreshEditor(); } });
 
 function nextQuestion() {

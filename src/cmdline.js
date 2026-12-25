@@ -14,7 +14,7 @@ export function remember(text) {
 const COMMANDS = [
   ['notes', 0], ['enew', 0], ['edit', 1], ['ls', 0], ['outline', 0], ['quote', 0], ['addquote', 0],
   ['bible', 1], ['verse', 1], ['fs', 0], ['fullscreen', 0], ['settings', 0], ['font', 1], ['theme', 1],
-  ['sample', 0], ['help', 0], ['tutorial', 0], ['saveas', 1], ['export', 0], ['import', 0], ['importbook', 0], ['rmnote', 0],
+  ['sample', 0], ['plain', 0], ['help', 0], ['tutorial', 0], ['saveas', 1], ['export', 0], ['import', 0], ['importbook', 0], ['rmnote', 0],
   ['source', 0], ['T', 0], ['NT', 0], ['iabbrev', 1], ['iabclear', 0], ['unabbreviate', 1],
   ['write', 0], ['quit', 0], ['wq', 0], ['nohlsearch', 0], ['sort', 0], ['set', 1], ['global', 1],
   ['substitute', 1], ['prefs', 0], ['new', 0],

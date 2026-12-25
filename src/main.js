@@ -1,8 +1,9 @@
 import { icon } from './glass.js';
-import { EditorState, RangeSetBuilder, StateEffect, Transaction } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, drawSelection, keymap, hoverTooltip } from '@codemirror/view';
 import { history, historyField, defaultKeymap, historyKeymap } from '@codemirror/commands';
-import { codeFolding, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
+import { codeFolding, foldKeymap, indentUnit, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
+import { search, searchKeymap } from '@codemirror/search';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { get, put, del, all, uid, count } from './db.js';
 import { forget, keep, recover } from './rescue.js';
@@ -11,6 +12,7 @@ import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
 import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
 import { showState } from './vimstate.js';
+import { plain, plainKeys, putBelow } from './plain.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
@@ -44,7 +46,7 @@ export const FONTS = {
   Menlo: 'Menlo,Monaco,monospace',
   'Courier': "'Courier New',Courier,monospace",
 };
-const DEFAULTS = { font: 'Iowan Old Style', customFont: '', size: 20, lh: 1.6, width: 70, theme: 'dark', status: true, lsmId: '', lsmToken: '', translation: 'kjv', verseFmt: 'block' };
+const DEFAULTS = { vim: true, font: 'Iowan Old Style', customFont: '', size: 20, lh: 1.6, width: 70, theme: 'dark', status: true, lsmId: '', lsmToken: '', translation: 'kjv', verseFmt: 'block' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lw.settings') || '{}'));
 const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
 deviceTheme.addEventListener('change', () => { if (S.theme === 'system') applySettings(); });
@@ -58,6 +60,8 @@ function applySettings() {
   document.documentElement.dataset.theme = S.theme === 'system' ? (deviceTheme.matches ? 'dark' : 'light') : S.theme;
   $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   document.body.classList.toggle('nostatus', !S.status);
+  if (!S.vim) document.body.dataset.mode = 'plain';
+  else if (document.body.dataset.mode === 'plain') document.body.dataset.mode = 'normal';
   localStorage.setItem('lw.settings', JSON.stringify(S));
   view && view.requestMeasure();
 }
@@ -134,8 +138,10 @@ const vimModeWatch = ViewPlugin.fromClass(class {
   }
 });
 
-const extensions = [
-  abbrevExtension,
+// The two ways to edit, S.vim: with Vim, or click and type. Both have history(), so undo
+// goes on when you switch.
+const keysNow = new Compartment();
+const keysFor = (withVim) => withVim ? [
   vim({ status: true }),
   rawPanel, // after vim()
   history({
@@ -147,11 +153,31 @@ const extensions = [
   // cursor-only updates inside an insert session shouldn't split its undo step
   EditorState.transactionExtender.of((tr) =>
     !tr.docChanged && (vimInsert || Date.now() - lastDocChange < 30) ? { annotations: Transaction.addToHistory.of(false) } : null),
+] : [
+  plain.of(true),
+  history({ minDepth: 2000 }),
+  indentUnit.of('    '),
+  search(),
+  keymap.of([...plainKeys, ...searchKeymap, ...foldKeymap]),
+];
+function setVim(on) {
+  S.vim = on;
+  vimInsert = newSession = false;
+  applySettings();
+  view.dispatch({ effects: keysNow.reconfigure(keysFor(on)) });
+  if (on) loadAbbrevsFromCache(); // its map and set lines need Vim
+}
+/** Whether what is typed now goes into the note */
+const typing = () => !S.vim || getCM(view).state.vim.insertMode;
+
+const extensions = () => [
+  abbrevExtension,
+  keysNow.of(keysFor(S.vim)),
   drawSelection({ cursorBlinkRate: 0 }),
   EditorView.lineWrapping,
   codeFolding({
     preparePlaceholder: (state, range) => state.doc.lineAt(range.to).number - state.doc.lineAt(range.from).number,
-    placeholderDOM: (view, onclick, n) => { const e = h('span', { class: 'cm-foldph', title: 'unfold (zo)' }, ` ⋯ ${n} line${n === 1 ? '' : 's'}`); e.onclick = onclick; return e; },
+    placeholderDOM: (view, onclick, n) => { const e = h('span', { class: 'cm-foldph', title: S.vim ? 'unfold (zo)' : 'show' }, ` ⋯ ${n} line${n === 1 ? '' : 's'}`); e.onclick = onclick; return e; },
   }),
   outlineFold,
   decoPlugin,
@@ -171,6 +197,7 @@ const extensions = [
       const r = refAt(line.text, pos - line.from);
       if (!r) return false;
       e.preventDefault();
+      e.stopPropagation(); // a click outside the popup closes it
       showVersePopup(r, line.from + r.from);
       return true;
     },
@@ -178,7 +205,7 @@ const extensions = [
   EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
 ];
 
-const makeState = (doc = '') => EditorState.create({ doc, extensions });
+const makeState = (doc = '') => EditorState.create({ doc, extensions: extensions() });
 
 function titleOf(text) {
   for (const l of text.split('\n', 50)) {
@@ -237,7 +264,7 @@ function openSample() {
   showState(view, makeState(SAMPLE));
   afterLoad();
   if (!outlineOpen()) toggleOutline(false);
-  msg('sample outline — gO focuses the outline · o adds a note at a point · zM / zR fold', 6000);
+  msg(S.vim ? 'sample outline — gO focuses the outline · o adds a note at a point · zM / zR fold' : 'sample outline — click anywhere and type · click a point at the left to go there', 6000);
 }
 
 function newNote() {
@@ -255,7 +282,7 @@ async function openNote(id) {
   if (!n) return msg('note not found');
   let state;
   try {
-    state = st && st.json && st.json.doc === n.text ? EditorState.fromJSON(st.json, { extensions }, { history: historyField }) : makeState(n.text);
+    state = st && st.json && st.json.doc === n.text ? EditorState.fromJSON(st.json, { extensions: extensions() }, { history: historyField }) : makeState(n.text);
   } catch { state = makeState(n.text); }
   cur = { id, created: n.created, saved: true };
   showState(view, state);
@@ -325,7 +352,7 @@ function renderOutline() {
   if (a) a.scrollIntoView({ block: 'nearest' });
 }
 
-function toggleOutline(focus = true) {
+function toggleOutline(focus = S.vim) {
   const open = !outlineOpen();
   document.body.classList.toggle('outline', open);
   if (open) {
@@ -360,7 +387,10 @@ function jumpTo(it, insertNote = false) {
   }
   view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
   view.focus();
-  if (insertNote) Vim.handleKey(getCM(view), 'o', 'user');
+  if (!insertNote) return;
+  if (S.vim) return Vim.handleKey(getCM(view), 'o', 'user');
+  const add = '\n' + /^\s*/.exec(doc.lineAt(pos).text)[0];
+  view.dispatch({ changes: { from: pos, insert: add }, selection: { anchor: pos + add.length }, userEvent: 'input' });
 }
 
 function outlineKey(e) {
@@ -370,6 +400,7 @@ function outlineKey(e) {
   const it = items[vis[outlineSel]];
   const k = e.key;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (!S.vim && k.length === 1 && k !== ' ') { if (!e.metaKey && !e.ctrlKey) view.focus(); return; } // letters go into the note
   if (k === 'j' || k === 'ArrowDown') { outlineSel = Math.min(vis.length - 1, outlineSel + 1); stop(); renderOutline(); }
   else if (k === 'k' || k === 'ArrowUp') { outlineSel = Math.max(0, outlineSel - 1); stop(); renderOutline(); }
   else if (k === 'g') { outlineSel = 0; stop(); renderOutline(); }
@@ -506,7 +537,10 @@ function showVersePopup(ref, anchorPos) {
   closePopup();
   const pop = $('#pop');
   const body = h('div', { class: 'v-body' });
-  pop.replaceChildren(body, h('div', { class: 'pop-foot', html: '<b>i</b> insert below · <b>a</b> insert inline · <b>y</b> copy · <b>Esc</b> close' }));
+  const button = (label, key) => h('button', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => popupDo(key) }, label);
+  pop.replaceChildren(body, S.vim
+    ? h('div', { class: 'pop-foot', html: '<b>i</b> insert below · <b>a</b> insert inline · <b>y</b> copy · <b>Esc</b> close' })
+    : h('div', { class: 'pop-foot buttons' }, button('Insert below', 'i'), button('Insert at cursor', 'a'), button('Copy', 'y'), button('Close', 'q')));
   pop.hidden = false;
   const c = anchorPos != null && view.coordsAtPos(anchorPos);
   const place = () => placeCard(pop, c || { left: window.innerWidth / 2 - 280, top: 40, bottom: 40 });
@@ -521,15 +555,14 @@ function verseText(r, style) {
   return r.verses.map((v) => `> ${v.ref} ${v.text}`).join('\n');
 }
 
-function popupKey(e) {
-  if (!popState) return false;
+/** What a key in the verse popup does, or its button; false if the key does nothing there */
+function popupDo(k) {
   const r = popState.body._verses;
-  const k = e.key;
-  if (k === 'Escape' || (e.ctrlKey && k === '[') || k === 'q') { closePopup(); }
+  if (k === 'q') closePopup();
   else if (k === 'y' && r) { navigator.clipboard.writeText(r.verses.map((v) => `${v.ref} ${v.text}`).join('\n')); msg('copied'); closePopup(); }
   else if ((k === 'i' || k === 'a') && r) {
-    const insMode = getCM(view).state.vim.insertMode;
-    if (k === 'a' || insMode) {
+    if (k === 'i' && !S.vim) putBelow(view, popState.anchorPos ?? view.state.selection.main.head, verseText(r, 'block'));
+    else if (k === 'a' || typing()) {
       const pos = view.state.selection.main.head;
       const t = (k === 'a' ? '“' + verseText(r, 'inline') + '”' : '\n' + verseText(r, 'block') + '\n');
       view.dispatch({ changes: { from: pos, insert: t }, selection: { anchor: pos + t.length } });
@@ -540,8 +573,19 @@ function popupKey(e) {
     }
     closePopup();
     view.focus();
-  } else if (k === 'j' || k === 'ArrowDown') $('#pop').scrollBy(0, 60);
-  else if (k === 'k' || k === 'ArrowUp') $('#pop').scrollBy(0, -60);
+  } else return false;
+  return true;
+}
+
+function popupKey(e) {
+  if (!popState) return false;
+  const k = e.key;
+  // without Vim, letters are text; Enter and Space on a button press it
+  if (!S.vim && $('#pop').contains(document.activeElement) && ['Tab', 'Enter', ' '].includes(k)) return true;
+  if (k === 'Escape' || (e.ctrlKey && k === '[')) closePopup();
+  else if (S.vim && popupDo(k)) { /* done */ }
+  else if ((S.vim && k === 'j') || k === 'ArrowDown') $('#pop').scrollBy(0, 60);
+  else if ((S.vim && k === 'k') || k === 'ArrowUp') $('#pop').scrollBy(0, -60);
   else if (['Meta', 'Shift', 'Control', 'Alt'].includes(k)) return true;
   else { closePopup(); return false; }
   e.preventDefault(); e.stopPropagation();
@@ -573,14 +617,15 @@ function verseLookup(initial = '') {
 /* ───────────────────────── quotes ───────────────────────── */
 let lastQuoteQuery = '';
 async function quotePalette() {
-  const wasInsert = getCM(view).state.vim.insertMode;
+  const wasInsert = typing();
   await loadQuotes();
   let armed = null;
   const insert = (q, style) => {
     closeOverlay();
     const text = formatQuote(q, style);
     const pos = view.state.selection.main.head;
-    if (style === 'inline' || wasInsert) {
+    if (!S.vim && style !== 'inline') putBelow(view, pos, text);
+    else if (style === 'inline' || wasInsert) {
       view.dispatch({ changes: { from: pos, insert: text }, selection: { anchor: pos + text.length } });
     } else {
       const line = view.state.doc.lineAt(pos);
@@ -593,7 +638,7 @@ async function quotePalette() {
     initial: lastQuoteQuery,
     wide: true,
     preview: true,
-    empty: 'No matching quotes. <b>Ctrl-N</b> add one · <b>Ctrl-O</b> search ministrybooks.org · <b>:importbook</b> load .txt or .md books you own',
+    empty: 'No matching quotes. <b>Ctrl-N</b> add one · <b>Ctrl-O</b> search ministrybooks.org · ' + (S.vim ? '<b>:importbook</b> load .txt or .md books you own' : 'add books you own in Settings'),
     foot: '<b>Enter</b> insert block · <b>Shift-Enter</b> inline · <b>Ctrl-N</b> new · <b>Ctrl-E</b> edit · <b>Ctrl-D</b>×2 delete · <b>Ctrl-O</b> search ministrybooks.org',
     items: (q) => {
       lastQuoteQuery = q;
@@ -640,7 +685,7 @@ function addQuoteForm(q = {}) {
   const box = h('div', { class: 'pal form' },
     h('div', { class: 'f-title' }, q.id ? 'Edit quote' : 'Add quote to library'),
     ta, src, loc, tags, dl,
-    h('div', { class: 'pal-foot', html: '<b>Cmd/Ctrl-Enter</b> save · <b>Esc</b> cancel · tip: copy a paragraph on ministrybooks.org, then <b>:addquote</b> pastes it' }));
+    h('div', { class: 'pal-foot', html: '<b>Cmd/Ctrl-Enter</b> save · <b>Esc</b> cancel · tip: copy a paragraph on ministrybooks.org, then ' + (S.vim ? '<b>:addquote</b> pastes it' : 'paste it here') }));
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); }
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
@@ -652,7 +697,7 @@ function addQuoteForm(q = {}) {
 async function addQuoteFromSelectionOrClipboard() {
   const s = view.state.selection.main;
   let text = view.state.sliceDoc(s.from, s.to);
-  if (getCM(view).state.vim.visualMode) Vim.exitVisualMode(getCM(view));
+  if (S.vim && getCM(view).state.vim.visualMode) Vim.exitVisualMode(getCM(view));
   if (!text.trim()) { try { text = await navigator.clipboard.readText(); } catch { text = ''; } }
   addQuoteForm({ text: text.replace(/^> ?/gm, '').trim() });
 }
@@ -719,9 +764,14 @@ function settingsPanel() {
   };
   const fontSel = sel('font', Object.keys(FONTS).map((f) => [f, f]));
   [...fontSel.options].forEach((o) => (o.style.fontFamily = FONTS[o.value]));
+  const editing = h('select', {}, h('option', { value: 'plain' }, 'Click and type'), h('option', { value: 'vim' }, 'Vim keys'));
+  editing.value = S.vim ? 'vim' : 'plain';
+  editing.onchange = () => setVim(editing.value === 'vim');
+  const button = (label, fn) => h('button', { type: 'button', onclick: fn }, label);
   const status = h('input', { type: 'checkbox' }); status.checked = S.status; status.onchange = () => { S.status = status.checked; applySettings(); };
   const box = h('div', { class: 'pal form settings' },
     h('div', { class: 'f-title' }, 'Settings', h('button', { class:'finish-settings', onclick: () => closeOverlay() }, 'Done')),
+    row('Editing', editing),
     row('Font', fontSel),
     row('Custom font', txt('customFont', "any installed font, e.g. 'EB Garamond'")),
     row('Size (px)', num('size', 10, 48, 1)),
@@ -737,10 +787,17 @@ function settingsPanel() {
     h('div', { class: 's-btns' },
       h('button', { onclick: () => syncAbbrevFromServer(false).then((ok) => !ok && msg('no server copy — use “Load file…”')) }, 'Reload ~/.abbrev.vim'),
       h('button', { onclick: sourceAbbrevFile }, 'Load file…')),
+    h('div', { class: 's-sec' }, 'Notes are kept in this browser: clearing its data deletes them'),
+    h('div', { class: 's-btns' },
+      button('Back up everything', exportAll),
+      button('Restore or import…', importAll),
+      button('Save this note as a file', saveAs),
+      button('Import books to quote…', importBooks),
+      button('Delete this note', () => { if (confirm(`Delete “${titleOf(view.state.doc.toString())}”?`)) { closeOverlay(); deleteNote(); } })),
     h('div', { class: 'pal-foot', html: '<b>Esc</b> close · changes apply instantly' }));
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); } });
   openOverlay(box);
-  focusLater(fontSel);
+  focusLater(editing);
 }
 
 /* ───────────────────────── import / export ───────────────────────── */
@@ -753,6 +810,11 @@ async function exportAll() {
   const notes = await all('notes');
   const quotes = await loadQuotes();
   download(`jot-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ v: 1, notes, quotes: quotes.filter((q) => q.kind !== 'book').map(({ _s, ...q }) => q) }, null, 1));
+}
+const saveAs = (name) => download(((typeof name === 'string' && name) || titleOf(view.state.doc.toString())).replace(/[\\/:*?"<>|]/g, '') + '.md', view.state.doc.toString(), 'text/markdown');
+async function deleteNote() {
+  if (cur.saved) { await del('notes', cur.id); await del('kv', 'state:' + cur.id); }
+  cur.saved = false; newNote(); msg('note deleted');
 }
 async function importAll() {
   const files = await pickFile('.json,.md,.txt', true);
@@ -823,10 +885,33 @@ const HELP = `
 <tr><td>Ctrl-W · Ctrl-U</td><td>delete word · clear line</td></tr>
 <tr><th colspan=2>Other</th></tr>
 <tr><td>:fs · Space F · F11</td><td>fullscreen</td></tr>
+<tr><td>:plain</td><td>click and type, without Vim (Settings → Editing brings it back)</td></tr>
 <tr><td>Space , · :settings</td><td>font, size, width, theme, LSM token</td></tr>
 <tr><td>:source · :T · :NT</td><td>reload ~/.abbrev.vim · clear abbreviations</td></tr>
 <tr><td>:ab lhs rhs</td><td>add an abbreviation (Ctrl-V before a space skips expansion)</td></tr>
 <tr><td>:export · :import</td><td>backup / restore everything (JSON) · import .md/.txt</td></tr>
+</table>`;
+// The same without Vim. Mod is Cmd on a Mac, Ctrl elsewhere.
+const MAC = /Mac|iP/.test(navigator.platform), MOD = MAC ? 'Cmd' : 'Ctrl';
+const PLAIN_HELP = `
+<table>
+<tr><th colspan=2>Writing</th></tr>
+<tr><td>click</td><td>put the cursor there and type; notes save by themselves</td></tr>
+<tr><td># · I. · A. · 1. · a.</td><td>at the start of a line: a title, or a point of the outline</td></tr>
+<tr><td>Enter</td><td>after a point, start the next one; again, write a note instead</td></tr>
+<tr><td>Tab · Shift-Tab</td><td>move the point a level down / up; indent other lines</td></tr>
+<tr><td>${MOD}-Z · ${MAC ? 'Shift-Cmd-Z' : 'Ctrl-Y'}</td><td>undo / redo — history survives closing</td></tr>
+<tr><td>${MOD}-F</td><td>find and replace in this note</td></tr>
+<tr><th colspan=2>Notes · outline</th></tr>
+<tr><td>${MOD}-P</td><td>open / search notes</td></tr>
+<tr><td>${MOD}-\\</td><td>outline panel; click a point to go there, Alt-click to add a note to it</td></tr>
+<tr><td>${MAC ? 'Cmd-Alt-[ · Cmd-Alt-]' : 'Ctrl-Shift-[ · Ctrl-Shift-]'}</td><td>hide / show what is under this point</td></tr>
+<tr><th colspan=2>Bible · quotes</th></tr>
+<tr><td>hover</td><td>over a reference: read the verses</td></tr>
+<tr><td>${MOD}-click · ${MOD}-K</td><td>open the verses of a reference, to insert or copy them</td></tr>
+<tr><td>${MOD}-'</td><td>search & insert a quote</td></tr>
+<tr><th colspan=2>Other</th></tr>
+<tr><td>${MOD}-,</td><td>settings: font, theme, backup, Vim keys</td></tr>
 </table>`;
 // Searchable help: type to filter (all words must match a row or its section title).
 // ↑/↓ or Ctrl-N/P scroll, Esc closes. `:help fold` opens it pre-filtered.
@@ -834,11 +919,11 @@ const HELP = `
 const openTutorial = async () => { if (!window.open('tutorial.html', 'jot-tutorial')) { await saveNow(); location.href = 'tutorial.html'; } };
 function showHelp(query = '') {
   const input = h('input', { class: 'pal-in', placeholder: 'Search help…  (e.g. fold, verse, quote, undo)', spellcheck: 'false' });
-  const body = h('div', { class: 'help', html: HELP });
+  const body = h('div', { class: 'help', html: S.vim ? HELP : PLAIN_HELP });
   const empty = h('div', { class: 'pal-empty', hidden: '' }, 'no matching keys or commands');
   const count = h('div', { class: 'pal-foot' });
-  const learn = h('button', { class: 'help-learn', type: 'button' }, 'New here? Start the tutorial');
-  learn.onclick = openTutorial;
+  const learn = h('button', { class: 'help-learn', type: 'button' }, S.vim ? 'New here? Start the tutorial' : 'New here? Try a sample outline');
+  learn.onclick = S.vim ? openTutorial : () => { closeOverlay(); openSample(); };
   const box = h('div', { class: 'pal form helpbox' }, input, learn, body, empty, count);
   const rows = [];
   let section = null;
@@ -903,7 +988,8 @@ function setupVim() {
   ex('ls', 'ls', () => notesPalette());
   ex('buffers', 'buffers', () => notesPalette());
   ex('notes', 'notes', () => notesPalette());
-  ex('rmnote', 'rmn', async () => { if (cur.saved) { await del('notes', cur.id); await del('kv', 'state:' + cur.id); } cur.saved = false; newNote(); msg('note deleted'); });
+  ex('rmnote', 'rmn', deleteNote);
+  ex('plain', 'plain', () => { setVim(false); msg('click and type — Settings → Editing brings Vim back', 5000); });
   ex('outline', 'outl', () => toggleOutline());
   ex('fs', 'fs', toggleFullscreen);
   ex('fullscreen', 'full', toggleFullscreen);
@@ -914,7 +1000,7 @@ function setupVim() {
   ex('importbook', 'importb', importBooks);
   ex('export', 'exp', exportAll);
   ex('import', 'imp', importAll);
-  ex('saveas', 'sav', (a) => download((a || titleOf(view.state.doc.toString())).replace(/[\\/:*?"<>|]/g, '') + '.md', view.state.doc.toString(), 'text/markdown'));
+  ex('saveas', 'sav', saveAs);
   ex('settings', 'setti', settingsPanel);
   ex('prefs', 'pref', settingsPanel);
   ex('font', 'font', (a) => {
@@ -996,7 +1082,7 @@ function globalKeys(e) {
   const go = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
   if (k === 'p' && !e.shiftKey) go(() => notesPalette());
   else if (k === "'") go(quotePalette);
-  else if (k === 'k' && e.metaKey) go(verseAtCursor);
+  else if (k === 'k' && (e.metaKey || (!S.vim && !MAC))) go(verseAtCursor);
   else if (k === '\\') go(() => (outlineOpen() && document.activeElement !== $('#outline') ? focusOutline() : toggleOutline()));
   else if (k === 'f' && e.shiftKey && e.metaKey) go(toggleFullscreen);
   else if (k === ',') go(settingsPanel);

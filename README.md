@@ -26,9 +26,11 @@ Setup asks four things, and Enter is always a good answer: whether to download t
 | Good for | trying jot, or a computer that is not a Mac | keeping your notes on a Mac |
 | Notes are kept | inside that browser; clearing its data deletes them | as files in `~/jot-notes`, with earlier versions |
 | Backup | `:export`, when you run it | by itself, to iCloud Drive if you use it |
-| Vim | built in, with the common keys | your own, with your `.vimrc` |
+| Vim | built in, with the common keys, or none: click and type | your own, with your `.vimrc` |
 
 `bin/jot` alone is the same as the Mac app, with the preview in your browser. Both, and the phone, use `~/jot-notes`.
+
+**Without Vim.** In the web app, open **Settings** (the sliders at the top right) and set **Editing** to **Click and type**, or type `:plain`. Then it is an ordinary editor: click anywhere and type, select with the mouse, `Cmd-Z` and `Cmd-F` as everywhere (`Ctrl` on Windows and Linux). `Enter` after a point starts the next one (`A.` → `B.`), and again leaves the line for a note; `Tab` and `Shift-Tab` move a point down or up a level. Hover over a reference to read it, or `Cmd`-click it to insert or copy the verses. The **?** button lists the rest. Backup, import and deleting a note are at the end of Settings. The browser remembers the choice, and switching keeps the note and its undo. The Mac app always uses Vim.
 
 New to jot or to Vim? Type `:tutorial` in the web app for 16 short lessons, each with a practice note where you can try the shortcuts in any order.
 
@@ -263,6 +265,7 @@ From then on, `Space q` inserts any of these quotes in two keystrokes.
 ```
 src/main.js     editor, notes, palettes, outline panel, verse popups, vim commands
 src/abbrev.js   :iabbrev engine
+src/plain.js    click and type: Enter, Tab and inserting without Vim (the rules are edit.js's)
 src/outline.js  outline parser + fold service
 src/bible.js    reference regex + verse fetching
 src/quotes.js   quote library

@@ -2,6 +2,7 @@
 import { EditorView, showPanel } from '@codemirror/view';
 import { Prec, StateField, StateEffect, RangeSet, RangeValue } from '@codemirror/state';
 import { getCM, Vim } from '@replit/codemirror-vim';
+import { plain } from './plain.js';
 
 export const abbrevs = new Map();
 const KW = /[A-Za-z0-9_\u00C0-\u00FF]/; // vim default 'iskeyword'
@@ -92,6 +93,7 @@ export const rawPanel = showPanel.of((view) => {
 
 let literalNext = false;
 const insertMode = (view) => {
+  if (view.state.facet(plain)) return true;
   const cm = getCM(view);
   return !!(cm && cm.state.vim && cm.state.vim.insertMode);
 };
@@ -123,8 +125,10 @@ export const abbrevExtension = [
     EditorView.domEventHandlers({
       keydown(e, view) {
         if (!insertMode(view)) return false;
+        const noVim = view.state.facet(plain); // there Ctrl-V pastes, and Enter is plain.js's
+        if (noVim && e.isComposing) return false;
         // CTRL-V: insert next char literally (skip expansion), like Vim
-        if (e.ctrlKey && !e.metaKey && (e.key === 'v' || e.key === 'q')) {
+        if (!noVim && e.ctrlKey && !e.metaKey && (e.key === 'v' || e.key === 'q')) {
           literalNext = true; e.preventDefault(); return true;
         }
         if (literalNext) { if (e.key === 'Enter' || e.key === 'Escape') literalNext = false; return false; }
@@ -140,6 +144,7 @@ export const abbrevExtension = [
         if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey) {
           // expand, then newline with autoindent — as one 'input.type' so u undoes the whole insert
           expandAtCursor(view);
+          if (noVim) return false;
           const { state } = view, sel = state.selection.main, line = state.doc.lineAt(sel.head);
           const indent = /^[ \t]*/.exec(line.text)[0].slice(0, sel.head - line.from);
           const ins = '\n' + indent;
@@ -147,7 +152,7 @@ export const abbrevExtension = [
           e.preventDefault();
           return true;
         }
-        if (e.key === 'Tab' || isEsc) expandAtCursor(view);
+        if (e.key === 'Tab' || (isEsc && !noVim)) expandAtCursor(view);
         return false; // let vim / default handling continue
       },
     })

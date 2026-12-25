@@ -8,6 +8,7 @@ import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER, READING } from './study.js';
+import { movedTo } from './merge.js';
 import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
@@ -53,7 +54,7 @@ function drop(store, k) {
 }
 const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, rec); };
 
-const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, dirty, time}
+const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, was: the text of that version once it is dirty, dirty, time}
 let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
 let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
@@ -64,6 +65,7 @@ function setText(path, text) {
   const n = notes.get(path) || { path, base: null, text: '' };
   if (n.text === text) return;
   if (n.text && (!n.dirty || !versions[path]?.length || Date.now() - versions[path][0].time > 60000)) snapshot(path);
+  if (n.base && !n.dirty) n.was = n.text;
   Object.assign(n, { text, dirty: true, time: Date.now() });
   notes.set(path, n);
   save('notes', { ...n });
@@ -91,7 +93,7 @@ async function sync() {
     flying = new Set(sentOps.map((o) => o.key));
     for (const n of notes.values()) {
       if (n.base) have[n.path] = n.base;
-      if (n.dirty) { changes.push({ path: n.path, base: n.base, text: n.text }); sent.set(n.path, n.text); }
+      if (n.dirty) { changes.push({ path: n.path, base: n.base, was: n.was, text: n.text }); sent.set(n.path, n.text); }
     }
     const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
@@ -133,12 +135,12 @@ function apply(r, sent) {
   if (!ops.length && JSON.stringify(dirs) !== JSON.stringify(r.dirs || [])) { dirs = r.dirs || []; save('kv', dirs, 'dirs'); redraw = true; }
   // moved or deleted here since this was sent: the lists below are from before that
   const stale = ops.length > 0;
-  for (const { path: was, rev, copy, error } of r.results) {
+  for (const { path: was, rev, copy, error, sent: mine } of r.results) {
     let path = was;
     for (const o of ops) {
       if (o.names) path = o.names[path] || path;
       const f = o.files?.find((x) => x.path === path);
-      if (f && !error && !copy) { f.base = rev; save('kv', ops, 'ops'); }
+      if (f && !error && !copy && !mine) { f.base = rev; save('kv', ops, 'ops'); }
     }
     const n = notes.get(path);
     if (!n) continue;
@@ -149,15 +151,21 @@ function apply(r, sent) {
       say('That note also changed on the Mac. Both versions are kept.');
       const c = { path: copy, text: n.text, base: null, dirty: typed, time: Date.now() };
       notes.set(copy, c); save('notes', { ...c });
-      Object.assign(n, { dirty: false, base: null });
+      Object.assign(n, { dirty: false, base: null, was: undefined });
       if (open === path) { open = copy; if (writing === path) writing = copy; }
       redraw = true;
-    } else { n.base = rev; n.dirty = typed; save('notes', { ...n }); }
+    } else {
+      // mine: it also changed on the Mac, and the text with the changes of both comes below, or, when more was
+      // typed, once that is in it too
+      n.base = mine || rev; n.dirty = typed; n.was = typed ? sent.get(was) : undefined;
+      save('notes', { ...n });
+      if (mine && typed) again = true;
+    }
   }
   if (stale) again = true;
   for (const { path, rev, text } of stale ? [] : r.notes) {
     const n = notes.get(path);
-    if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; save('notes', { ...n }); } continue; } // settled at the next sync
+    if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; n.was = undefined; save('notes', { ...n }); } continue; } // settled at the next sync
     const now = { path, text, base: rev, dirty: false };
     notes.set(path, now); save('notes', { ...now });
     redraw = true;
@@ -173,7 +181,7 @@ function apply(r, sent) {
   else if (writing) {
     // take over what came from the Mac unless something was typed meanwhile
     const box = $('#text'), n = notes.get(writing);
-    if (n && !n.dirty && n.text !== box.value) { const at = box.selectionStart; box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
+    if (n && !n.dirty && n.text !== box.value) { const at = movedTo(box.value, n.text, box.selectionStart); box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
   } else if (notes.has(open)) drawNote(); else show('home');
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else sync(); });

@@ -13,6 +13,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { merge } from './src/merge.js';
 import * as trash from './trash.mjs';
 import { NOTES, inside, isNote } from './trash.mjs';
 
@@ -87,12 +88,18 @@ async function allNotes() {
 }
 
 /** One edit made on the phone, on top of the version it had (base; null = new note).
- *  If the note changed here too, both are kept: the phone's goes beside it under a new name. */
-async function change({ path, base, text }) {
+ *  If the note changed here too, the changes of both go into it (was: the text of the version the phone had).
+ *  When both changed the same words, both are kept: the phone's goes beside it under a new name. */
+async function change({ path, base, was, text }) {
   if (!isNote(path) || typeof text !== 'string') return { path, error: 'not a note' };
   const now = await read(path);
   if (now === text) return { path, rev: hash(text) };
   if (now === null || hash(now) === base) { await write(path, text); return { path, rev: hash(text) }; }
+  const merged = typeof was === 'string' && hash(was) === base ? merge(was, now, text) : null;
+  if (merged !== null) {
+    if (merged !== now) await write(path, merged);
+    return { path, rev: hash(merged), sent: hash(text) };
+  }
   const d = new Date(), stamp = `phone ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
   for (let i = 1; ; i++) {
     const copy = path.replace(/\.md$/, ` (${stamp}${i > 1 ? ` ${i}` : ''}).md`), there = await read(copy);
@@ -202,7 +209,7 @@ async function sync({ have = {}, changes = [], ideas = [], ops = [] }) {
   for (const c of changes) results.push(await change(c).catch((e) => ({ path: c.path, error: e.message })));
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
   const all = await allNotes(), notes = [];
-  for (const r of results) if (r.rev) have[r.path] = r.copy ? null : r.rev;
+  for (const r of results) if (r.rev) have[r.path] = r.copy || r.sent ? null : r.rev;
   for (const [path, n] of all) if (have[path] !== n.rev) notes.push({ path, rev: n.rev, text: n.text });
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
   return { quoteStamp: await quoteStamp().catch(() => null), results, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };

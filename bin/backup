@@ -5,6 +5,7 @@ notes=${JOT_NOTES:-$HOME/jot-notes}
 quotes=${JOT_QUOTES:-$HOME/jot-quotes}
 drive="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 copy=${JOT_BACKUP-$drive/jot}
+root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$notes" || exit 1
 
 # one at a time; a lock left by a crash expires
@@ -14,9 +15,13 @@ find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null
 mkdir "$lock" 2>/dev/null || exit 0
 trap 'rmdir "$lock"' EXIT
 
-printf '%s\n' '.*.sw?' '*~' .DS_Store .trash .stfolder '.syncthing.*' > .git/info/exclude
+printf '%s\n' '.*.sw?' '*~' .DS_Store .trash .stfolder '.syncthing.*' '.versions-*' > .git/info/exclude
 git add -A &&
   { git diff --cached --quiet || git -c user.name=jot -c user.email=jot@localhost commit -q --no-verify --no-gpg-sign -m "$(date '+%Y-%m-%d %H:%M')"; } || exit 1
+
+# notes that two Macs changed at the same time, put together (merge.mjs); launchd has a short PATH
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+command -v node > /dev/null && node "$root/merge.mjs" notes
 
 [ "$1" = history ] && exit 0
 
@@ -26,6 +31,6 @@ git add -A &&
 # never mirror an empty folder over a good copy
 [ -n "$(git ls-files -- '*.md' | head -1)" ] || exit 0
 mkdir -p "$copy/notes" &&
-  rsync -a --delete --exclude .git --exclude .trash --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/" &&
+  rsync -a --delete --exclude .git --exclude .trash --exclude '.versions-*' --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/" &&
   git bundle create -q "$copy/history.bundle.new" --all && mv -f "$copy/history.bundle.new" "$copy/history.bundle"
 if [ -d "$quotes" ]; then rsync -a "$quotes/" "$copy/quotes/"; fi

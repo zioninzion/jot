@@ -203,13 +203,82 @@ function! s:Autosave(delay) abort
 endfunction
 
 " The phone (or another window) can change a note that is open here. Without changes of our
-" own it is simply loaded again; otherwise what is on disk is kept beside it as a copy.
+" own it is simply loaded again; otherwise the changes of both go into it (src/merge.js), or, when both
+" changed the same words, what is on disk is kept beside it as a copy.
 function! s:Hash(file) abort
   return filereadable(a:file) ? sha256(join(readfile(a:file, 'b'), "\n")) : ''
 endfunction
 
 function! s:OnDisk() abort
-  let b:jot_disk = s:Hash(expand('%:p'))
+  let l:file = expand('%:p')
+  let b:jot_text = filereadable(l:file) ? join(readfile(l:file, 'b'), "\n") : ''
+  let b:jot_disk = filereadable(l:file) ? sha256(b:jot_text) : ''
+  " the other version is in this one now
+  if !empty(get(b:, 'jot_merged', []))
+    if b:jot_disk ==# b:jot_merged[1]
+      call delete(b:jot_merged[0])
+    endif
+    let b:jot_merged = []
+  endif
+endfunction
+
+" Puts what changed on disk into the note as it is here; 0 when both changed the same words
+function! s:MergeIn(theirs) abort
+  let l:ours = join(getline(1, '$') + [''], "\n")
+  let l:got = system('node ' . shellescape(s:root . '/merge.mjs') . ' text', json_encode({'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1}))
+  if v:shell_error || l:got[0] !=# '{'
+    return 0
+  endif
+  let l:got = json_decode(l:got)
+  let l:new = split(l:got.text, "\n", 1)
+  if len(l:new) > 1 && l:new[-1] ==# ''
+    call remove(l:new, -1)
+  endif
+  let l:view = winsaveview()
+  let l:folds = s:ClosedFolds()
+  let l:line = getline('.')
+  let [l:row, l:col, l:last] = [line('.'), col('.'), line('$')]
+  " only the lines that differ, as one step to undo
+  if mode() =~# '^i'
+    let &g:undolevels = &g:undolevels
+  endif
+  let l:a = 0
+  while l:a < min([l:last, len(l:new)]) && getline(l:a + 1) ==# l:new[l:a]
+    let l:a += 1
+  endwhile
+  let l:z = 0
+  while l:z < min([l:last, len(l:new)]) - l:a && getline(l:last - l:z) ==# l:new[-1 - l:z]
+    let l:z += 1
+  endwhile
+  let l:lines = l:new[l:a : len(l:new) - l:z - 1]
+  let l:old = l:last - l:a - l:z
+  let l:n = min([l:old, len(l:lines)])
+  if l:n
+    call setline(l:a + 1, l:lines[: l:n - 1])
+  endif
+  if len(l:lines) > l:n
+    call append(l:a + l:n, l:lines[l:n :])
+  elseif l:old > l:n
+    silent call deletebufline('%', l:a + l:n + 1, l:a + l:old)
+  endif
+  for [l:from, l:to] in l:folds
+    if l:to <= l:a || l:from > l:a + l:old
+      silent! execute (l:from + (l:from > l:a ? len(l:new) - l:last : 0)) . 'foldclose'
+    endif
+  endfor
+  let l:at = min([l:got.line + 1, line('$')])
+  let l:now = getline(l:at)
+  let l:head = strpart(l:line, 0, l:col - 1)
+  call extend(l:view, {'topline': max([1, l:view.topline + l:at - l:row])})
+  call winrestview(l:view)
+  " the same place in the line, counted from its end when something changed in front of it
+  call cursor(l:at, strpart(l:now, 0, len(l:head)) ==# l:head ? l:col : max([1, len(l:now) - (len(l:line) - l:col)]))
+  if mode() =~# '^i'
+    " what is typed from here on is undone on its own
+    call feedkeys("\<C-G>u", 'ni')
+  endif
+  call s:Queue()
+  return 1
 endfunction
 
 " Runs before a note is written. Vim asks before it overwrites a file that changed, even with
@@ -221,12 +290,17 @@ function! s:KeepOther() abort
   if l:disk ==# '' || l:known ==# '' || l:disk ==# l:known
     return
   endif
+  let l:theirs = join(readfile(l:file, 'b'), "\n")
   let l:copy = expand('%:p:r') . ' (other ' . strftime('%Y-%m-%d %H%M%S') . ').md'
   if filereadable(l:copy) || rename(l:file, l:copy) != 0
     return
   endif
   if l:disk ==# sha256(join(getline(1, '$') + [''], "\n"))
     call delete(l:copy)
+  elseif s:MergeIn(l:theirs)
+    " that version stays until this one is on disk
+    let b:jot_merged = [l:copy, sha256(join(getline(1, '$') + [''], "\n"))]
+    echo 'jot: this note also changed elsewhere; the changes of both are in it'
   else
     call s:Warn('this note also changed elsewhere; that version is in "' . fnamemodify(l:copy, ':t:r') . '"')
   endif
@@ -253,6 +327,11 @@ endfunction
 
 function! s:Save() abort
   if s:Wanted() && &modified && !&readonly && expand('%') !=# ''
+    if pumvisible() && index(['', get(b:, 'jot_disk', '')], s:Hash(expand('%:p'))) < 0
+      " the text cannot change under an open menu
+      call s:Autosave(500)
+      return
+    endif
     try
       " by hand: a save made inside an autocommand does not run the ones for writing
       call s:KeepOther()

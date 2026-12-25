@@ -266,6 +266,16 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone #sheet .actions button:active { background:var(--neutral); }
   .phone #sheet .actions button .glyph { stroke-width:1.7; }
   .phone #sheet .actions button:not(:has(.glyph)) { padding-left:46px; }
+  .phone #sheet .jumps { display:grid; grid-template-columns:minmax(36px,max-content) 1fr; column-gap:12px; border-radius:18px; background:var(--neutral); overflow:hidden; }
+  .phone #sheet .jumps button { display:grid; grid-column:1/-1; grid-template-columns:subgrid; align-items:baseline; min-height:49px; padding:12px 14px; border-radius:0; background:transparent; font:400 16px/1.35 var(--ui); letter-spacing:-.01em; }
+  .phone #sheet .jumps button + button { border-top:1px solid var(--line); }
+  .phone #sheet .jumps button:active { background:var(--neutral); }
+  .phone #sheet .jumps b { color:var(--accent); font-weight:750; letter-spacing:0; }
+  .phone #sheet .jumps span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+  .phone #sheet .jumps span:first-child { grid-column:1/-1; }
+  .phone #sheet .jumps .top { font-weight:600; }
+  .phone #sheet .jumps .top b { font-size:20px; font-weight:800; }
+  .phone #sheet .jumps .head { font-weight:650; color:var(--secondary); }
   .phone #sheet input:not([type=checkbox],[type=range]), .phone #sheet textarea { border-radius:16px; background:var(--neutral); }
   .phone #sheet :is(input,textarea):focus { border-color:var(--ref); }
   .phone #sheet p { color:var(--secondary); }

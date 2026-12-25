@@ -1224,8 +1224,13 @@ function navigate(search = false) {
     const q = panel.term.value.trim();
     const rows = q ? rank(lines.map((text,i) => ({ line: i+1, text })), q, (l) => prepare([], l.text), true)
       .sort((a,b) => Math.floor(b.score / 1e6) - Math.floor(a.score / 1e6) || a.item.line - b.item.line).map((r) => r.item) : // alike: from the top down
-      [...list.map(p => ({ line:p.line, text:p.path + '  ' + p.text })), ...lines.flatMap((text,i) => /^#+\s/.test(text) ? [{ line:i+1, text }] : [])].sort((a,b) => a.line - b.line);
-    panel.querySelector('.fields').innerHTML = rows.map(({line,text}) => `<button type="button" data-line="${line}">${escHtml(text)}</button>`).join('') || '<p>No matches</p>';
+      [...list, ...lines.flatMap((text,i) => /^#+\s/.test(text) ? [{ line:i+1, text }] : [])].sort((a,b) => a.line - b.line);
+    // the label of the point in front of its text; a line found in the notes gets that of the point it is under
+    panel.querySelector('.fields').innerHTML = `<div class="jumps">${rows.map(({line,text}) => {
+      const p = list.find(p => p.line <= line && line <= p.last), own = p?.line === line, head = !own && /^#+\s+(.*)/.exec(text);
+      return `<button type="button" data-line="${line}"${head ? ' class="head"' : own && p.depth === 1 ? ' class="top"' : ''}>${p && !head ? `<b>${escHtml(p.path)}</b>` : ''}<span>${escHtml((head ? head[1] : own ? p.text : text.trim()).replace(/\*\*/g, ''))}</span></button>`;
+    }).join('')}</div>`;
+    if (!rows.length) panel.querySelector('.fields').innerHTML = '<p>No matches</p>';
   };
   panel.onclick = e => { const b = e.target.closest('[data-line]'); if (b) { closeSheet(); jumpTo(+b.dataset.line); } };
   panel.term.oninput = redraw; redraw();

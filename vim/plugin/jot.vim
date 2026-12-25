@@ -2453,17 +2453,55 @@ endfunction
 
 function! s:NewRun() abort
   let s:run = {'buf': bufnr('%'), 'note': expand('%:p'), 'line': 0, 'speaker': '', 'length': 0, 'began': localtime(), 'last': localtime(),
-        \ 'at': reltimefloat(reltime()), 'active': 0.0, 'chars': 0, 'hand': 0, 'fixes': 0, 'before': '', 'byhand': 0, 'redo': '', 'trigger': ''}
+        \ 'at': reltimefloat(reltime()), 'active': 0.0, 'chars': 0, 'hand': 0, 'fixes': 0, 'before': '', 'byhand': 0, 'redo': '', 'trigger': '', 'ended': ''}
 endfunction
 
 " What the fingers did, for :typing report. Only sums are kept: for two letters in a row, how often,
 " the milliseconds between them, and how often the second one had to be typed again; and pauses by length.
 " A correction is text taken away right before the cursor and typed on from there.
 let s:pause_ends = [0.2, 0.5, 1, 2, 5, 30, 300]
-let s:skill = {'pairs': {}, 'pauses': [0, 0, 0, 0, 0, 0, 0], 'used': 0, 'missed': 0, 'keys': {}}
+" bursts: typing without a pause of two seconds: how many, characters by hand, milliseconds, and the most characters in
+" one. habits: characters typed at the end of a line and taken away again (end), one letter typed for another (for: 'rt',
+" r for t), two in the wrong order (turn: 'eh', for he), and how often the same was typed again (same)
+let s:skill = {'pairs': {}, 'pauses': [0, 0, 0, 0, 0, 0, 0], 'used': 0, 'missed': 0, 'keys': {},
+      \ 'bursts': [0, 0, 0, 0], 'habits': {'end': {}, 'for': {}, 'turn': {}, 'same': {}}}
+let s:burst = [0, 0.0]
 let s:no_skill = deepcopy(s:skill)
+function! s:EndBurst() abort
+  let [l:n, l:time] = s:burst
+  let s:burst = [0, 0.0]
+  " a few keys are not a burst
+  if l:n >= 10
+    let l:b = s:skill.bursts
+    let s:skill.bursts = [l:b[0] + 1, l:b[1] + l:n, l:b[2] + float2nr(l:time * 1000), max([l:b[3], l:n])]
+  endif
+endfunction
+
+function! s:Habit(kind, what) abort
+  let s:skill.habits[a:kind][a:what] = get(s:skill.habits[a:kind], a:what, 0) + 1
+endfunction
+
+" When a line is left: one character typed at its end and taken away, with nothing in its place
+function! s:LineEnd() abort
+  let l:r = s:run
+  if empty(l:r) || !l:r.byhand || l:r.buf != bufnr('%') || l:r.before ==# l:r.ended
+    return
+  endif
+  let l:text = getline(l:r.line)
+  let l:gone = strpart(l:r.before, len(l:text))
+  if strchars(l:gone) == 1 && l:text =~# '\S' && strpart(l:r.before, 0, len(l:text)) ==# l:text
+    call s:Habit('end', l:gone)
+    let l:r.ended = l:r.before
+  endif
+endfunction
+
 function! s:Hand(gap) abort
   let l:r = s:run
+  if a:gap >= 2
+    call s:EndBurst()
+  else
+    let s:burst[1] += a:gap
+  endif
   let l:text = strpart(getline('.'), 0, col('.') - 1)
   " what an abbreviation stands for is typed by Vim
   if state('m') !=# ''
@@ -2490,6 +2528,7 @@ function! s:Hand(gap) abort
     let s:skill.pauses[l:i] += 1
   endif
   let l:r.hand += 1
+  let s:burst[0] += 1
   let l:on = l:text ==# l:r.before
   if !l:on
     let l:n = len(l:text)
@@ -2507,7 +2546,14 @@ function! s:Hand(gap) abort
     " letters typed again as they were are not the mistake; the first other one is
     if stridx(l:r.redo, v:char) == 0
       let l:r.redo = l:r.redo[len(v:char):]
+      if l:r.redo ==# ''
+        call s:Habit('same', 'n')
+      endif
     else
+      let [l:meant, l:typed, l:next] = [tolower(v:char), tolower(strcharpart(l:r.redo, 0, 1)), tolower(strcharpart(l:r.redo, 1, 1))]
+      if l:meant . l:typed =~# '^[a-z][a-z]$' && l:meant !=# l:typed
+        call s:Habit(l:next ==# l:meant ? 'turn' : 'for', l:typed . l:meant)
+      endif
       let l:r.redo = ''
       if l:letters
         let l:p = s:Pair(l:pair)
@@ -2544,7 +2590,9 @@ function! s:SaveSkill(time) abort
       let l:all.pairs[l:pair] = s:Sum(get(l:all.pairs, l:pair, [0, 0, 0]), l:p)
     endfor
     let l:date = strftime('%Y-%m-%d', a:time)
-    let l:day = extend({'pauses': [0, 0, 0, 0, 0, 0, 0], 'used': 0, 'missed': 0, 'keys': {}}, get(l:all.days, l:date, {}))
+    let l:day = extend(filter(deepcopy(s:no_skill), 'v:key !=# "pairs"'), get(l:all.days, l:date, {}))
+    let l:day.bursts = s:SumBursts(l:day.bursts, l:new.bursts)
+    call s:SumHabits(l:day.habits, l:new.habits)
     let l:day.pauses = s:Sum(l:day.pauses, l:new.pauses)
     let l:day.used += l:new.used
     let l:day.missed += l:new.missed
@@ -2569,6 +2617,19 @@ function! s:Sum(a, b) abort
   return map(copy(a:a), 'v:val + a:b[v:key]')
 endfunction
 
+function! s:SumBursts(a, b) abort
+  return s:Sum(a:a[:2], a:b[:2]) + [max([a:a[3], a:b[3]])]
+endfunction
+
+function! s:SumHabits(to, more) abort
+  for [l:kind, l:all] in items(a:more)
+    let a:to[l:kind] = get(a:to, l:kind, {})
+    for [l:what, l:n] in items(l:all)
+      let a:to[l:kind][l:what] = get(a:to[l:kind], l:what, 0) + l:n
+    endfor
+  endfor
+endfunction
+
 function! s:ReadSkill(file) abort
   try
     let l:got = json_decode(join(readfile(a:file), ''))
@@ -2580,6 +2641,7 @@ endfunction
 
 " Looked up once for each line typed on
 function! s:RunSpeaker() abort
+  call s:LineEnd()
   let l:at = s:SpeakerLine(line('.'))
   let l:name = l:at ? s:SpeakerName(getline(l:at)) : ''
   " what was typed before a speaker is entered at the top belongs to that speaker
@@ -2611,6 +2673,8 @@ function! s:SpeakerName(line) abort
 endfunction
 
 function! s:EndRun() abort
+  call s:LineEnd()
+  call s:EndBurst()
   let l:r = s:run
   let s:run = {}
   if !empty(l:r)
@@ -2716,7 +2780,8 @@ function! s:Report() abort
       let l:days[l:date] = add(get(l:days, l:date, []), l:d)
     endfor
   endfor
-  let l:none = {'active': 0.0, 'chars': 0, 'hand_active': 0.0, 'hand': 0, 'fixes': 0, 'used': 0, 'missed': 0}
+  let l:none = {'active': 0.0, 'chars': 0, 'hand_active': 0.0, 'hand': 0, 'fixes': 0, 'used': 0, 'missed': 0, 'bursts': [0, 0, 0, 0]}
+  let l:habits = {}
   for l:r in s:Runs()
     let l:w = s:Week(l:weeks, strftime('%Y-%m-%d', l:r.began), l:none)
     let l:w.active += l:r.active
@@ -2736,6 +2801,8 @@ function! s:Report() abort
     for l:d in l:list
       let l:w.used += l:d.used
       let l:w.missed += l:d.missed
+      let l:w.bursts = s:SumBursts(l:w.bursts, get(l:d, 'bursts', [0, 0, 0, 0]))
+      call s:SumHabits(l:habits, get(l:d, 'habits', {}))
       let l:pauses = s:Sum(l:pauses, l:d.pauses)
       let l:to = l:date >=# l:week ? l:now : l:date >=# l:before ? l:old : l:earlier
       for [l:name, l:n] in items(l:d.keys)
@@ -2757,6 +2824,18 @@ function! s:Report() abort
           \ . s:Pad(l:w.hand ? printf('%.1f in 100', 100.0 * l:w.fixes / l:w.hand) : '–', 14)
           \ . (l:chances ? printf('%d of %d (%d%%)', l:w.used, l:chances, 100 * l:w.used / l:chances) : '–')]
   endfor
+
+  let l:rows = filter(reverse(sort(keys(l:weeks))), 'l:weeks[v:val].bursts[0]')[:7]
+  if !empty(l:rows)
+    let l:out += ['', 'BURSTS, typing without a pause of 2 seconds', '  ' . s:Pad('From', 10) . s:Pad('Bursts', 13) . s:Pad('Characters', 14) . s:Pad('Seconds', 11) . s:Pad('WPM', 7) . 'Longest']
+    for l:key in reverse(l:rows)
+      let l:b = l:weeks[l:key].bursts
+      let l:out += ['  ' . s:Pad(substitute(l:key, '^\d*-0\=\(\d*\)-0\=', '\1/', ''), 10) . s:Pad(l:b[0], 13) . s:Pad(l:b[1] / l:b[0], 14)
+            \ . s:Pad(printf('%.1f', l:b[2] / 1000.0 / l:b[0]), 11) . s:Pad(s:Wpm(l:b[1], l:b[2] / 1000.0), 7) . l:b[3]]
+    endfor
+  endif
+
+  let l:out += s:HabitRows(l:habits)
 
   " a pair says something once it was typed 20 times
   let l:known = map(filter(items(l:pairs), 'v:val[1][0] >= 20'), '{"pair": v:val[0], "n": v:val[1][0], "ms": v:val[1][1] / v:val[1][0], "again": v:val[1][2]}')
@@ -2795,8 +2874,26 @@ function! s:Report() abort
   let l:out += empty(l:first) || empty(l:old) && empty(l:earlier) ? [] : ['  New: ' . join(l:first, ' · ')]
   let l:out += ['', 'WPM is the text that stayed, with what abbreviations wrote; By hand is only what you typed.',
         \ 'Corrections are for each 100 characters typed by hand, when you go back and type on from there.',
+        \ 'Bursts are by hand too, and have 10 characters or more; those columns are for one burst.',
         \ 'Under a speaker, speed also follows how fast they speak.']
   call s:ShowText(l:out, ' typing report · j k scroll · Esc ')
+endfunction
+
+" What was done three times or more, the most frequent first
+function! s:HabitRows(habits) abort
+  let l:out = []
+  for [l:kind, l:about, l:Show] in [
+        \ ['end', 'At the end of a line, typed and taken away', {k -> k ==# ' ' ? 'space' : k}],
+        \ ['for', 'One letter for another', {k -> k[0] . ' for ' . k[1]}],
+        \ ['turn', 'In the wrong order', {k -> k . ' for ' . k[1] . k[0]}]]
+    let l:all = sort(filter(items(get(a:habits, l:kind, {})), 'v:val[1] > 2'), {a, b -> a[1] != b[1] ? b[1] - a[1] : a[0] ># b[0] ? 1 : -1})[:5]
+    if !empty(l:all)
+      let l:out += ['  ' . l:about, '    ' . join(map(l:all, 'l:Show(v:val[0]) . " " . v:val[1] . "×"'), ' · ')]
+    endif
+  endfor
+  let l:same = get(get(a:habits, 'same', {}), 'n', 0)
+  let l:out += l:same > 2 ? ['  Taken away and typed again the same: ' . l:same . '×'] : []
+  return empty(l:out) ? [] : ['', 'HABITS'] + l:out
 endfunction
 
 " The week a date is in, by its Monday, added if it is not there yet
@@ -2861,6 +2958,9 @@ cnoreabbrev <expr> typing getcmdtype() ==# ':' && getcmdline() ==# 'typing' ? 'J
 let s:words = {}
 " the word being typed: its line, first column, the column after it, and characters in a row not from the keyboard
 let s:word = {}
+" the words ended on the line typed on, by their first column: [text, counted]. One that is gone back into and
+" changed, also after a wrong abbreviation, counts as the word it has become
+let s:ended = {'buf': 0, 'line': 0, 'at': {}}
 let s:between = '[[:space:]—–/]'
 
 function! s:Word() abort
@@ -2873,6 +2973,8 @@ function! s:Word() abort
   let l:w = s:word
   let l:same = !empty(l:w) && l:w.buf == bufnr('%') && l:w.line == l:line && l:col > l:w.from && l:col <= l:w.end
   if v:char =~# s:between
+    " letters may only have been taken away at its end
+    let s:word = empty(l:w) ? s:Back(l:line, l:col) : l:w
     call s:WordEnd(l:col)
     return
   endif
@@ -2883,12 +2985,22 @@ function! s:Word() abort
     endif
     " joined to a word that was there already: not typed out
     let l:whole = l:col == 1 || strcharpart(strpart(getline('.'), 0, l:col - 1), strchars(strpart(getline('.'), 0, l:col - 1)) - 1) =~# s:between
-    let s:word = {'buf': bufnr('%'), 'line': l:line, 'from': l:col, 'end': l:col, 'auto': 0, 'typed': l:whole && !(l:again && l:auto)}
+    let s:word = l:whole || l:auto ? {} : s:Back(l:line, l:col)
+    if empty(s:word)
+      " an abbreviation after a bracket or a quotation mark: the word begins with that
+      let l:from = l:auto ? l:col - len(matchstr(strpart(getline('.'), 0, l:col - 1), '\%(' . s:between . '\@!.\)\+$')) : l:col
+      let s:word = {'buf': bufnr('%'), 'line': l:line, 'from': l:from, 'end': l:col, 'auto': 0, 'typed': l:whole && !(l:again && l:auto), 'was': ['', 0], 'wrote': ''}
+    endif
     let l:w = s:word
   elseif l:auto && l:col < l:w.end
     let l:w.typed = 0
+  elseif !l:auto && !l:w.typed && l:w.wrote !=# '' && l:col < l:w.end
+    " what the abbreviation wrote is being changed by hand
+    let l:w.typed = 1
+    let l:w.was = [l:w.wrote, 0]
   endif
   " one may be waiting while Vim looks whether a map begins there
+  let l:w.wrote = !l:auto ? l:w.wrote : l:w.auto ? l:w.wrote . v:char : v:char
   let l:w.auto = l:auto ? l:w.auto + 1 : 0
   if l:w.auto > 1
     let l:w.typed = 0
@@ -2896,15 +3008,39 @@ function! s:Word() abort
   let l:w.end = l:col + len(v:char)
 endfunction
 
+" The word in front of the cursor, if it was ended on this line before, to go on with it; or {}
+function! s:Back(line, col) abort
+  if s:ended.buf != bufnr('%') || s:ended.line != a:line
+    return {}
+  endif
+  let l:head = matchstr(strpart(getline('.'), 0, a:col - 1), '\%(' . s:between . '\@!.\)\+$')
+  let l:was = get(s:ended.at, a:col - len(l:head), [])
+  return l:head ==# '' || empty(l:was) || stridx(l:was[0], l:head) != 0 ? {}
+        \ : {'buf': bufnr('%'), 'line': a:line, 'from': a:col - len(l:head), 'end': a:col, 'auto': 0, 'typed': 1, 'was': l:was, 'wrote': ''}
+endfunction
+
+function! s:Bare(text) abort
+  return substitute(a:text, '^[[:punct:]“”‘’]\+\|[[:punct:]“”‘’…]\+$', '', 'g')
+endfunction
+
 " The word is read from the note, as corrected, up to a column when it ends in front of other text
 function! s:WordEnd(...) abort
   let l:w = s:word
   let s:word = {}
-  if empty(l:w) || !l:w.typed || l:w.buf != bufnr('%')
+  if empty(l:w) || l:w.buf != bufnr('%')
     return
   endif
   let l:text = matchstr(strpart(getline(l:w.line), l:w.from - 1, a:0 ? max([0, a:1 - l:w.from]) : 99999), '^\%(' . s:between . '\@!.\)\+')
-  if strchars(l:text) > 1
+  if s:ended.buf != l:w.buf || s:ended.line != l:w.line
+    let s:ended = {'buf': l:w.buf, 'line': l:w.line, 'at': {}}
+  endif
+  let l:same = l:w.was[0] !=# '' && s:Bare(l:text) ==# s:Bare(l:w.was[0])
+  let l:count = l:w.typed && !l:same && strchars(l:text) > 1
+  let s:ended.at[l:w.from] = [l:text, l:same ? l:w.was[1] : l:count]
+  if l:count
+    if l:w.was[1] && get(s:words, l:w.was[0], 0)
+      let s:words[l:w.was[0]] -= 1
+    endif
     let s:words[l:text] = get(s:words, l:text, 0) + 1
     let l:word = s:abbrevs.ready && s:hints ? s:Known(s:abbrevs.short, l:text) : ''
     if l:word !=# ''
@@ -2997,7 +3133,7 @@ endfunction
 
 " The word in a text that has an abbreviation: without the punctuation around it, else as it is; or none
 function! s:Known(shorter, text) abort
-  let l:bare = substitute(a:text, '^[[:punct:]“”‘’]\+\|[[:punct:]“”‘’…]\+$', '', 'g')
+  let l:bare = s:Bare(a:text)
   return has_key(a:shorter, l:bare) ? l:bare : has_key(a:shorter, a:text) ? a:text : ''
 endfunction
 
@@ -3005,7 +3141,7 @@ function! s:TypedOut(shorter) abort
   let l:out = {}
   for [l:text, l:n] in items(s:words)
     let l:word = s:Known(a:shorter, l:text)
-    if l:word !=# ''
+    if l:word !=# '' && l:n
       let l:out[l:word] = get(l:out, l:word, 0) + l:n
     endif
   endfor
@@ -4362,7 +4498,7 @@ augroup jot
   autocmd VimLeavePre * call s:EndRun() | call s:EndWords() | call s:SaveSkill(localtime()) | call s:SaveUsed() | call s:Backup() | call s:Stop()
   if get(g:, 'jot_notes', 0)
     autocmd InsertCharPre * call s:Typed() | call s:Word()
-    autocmd InsertLeave * call s:WordEnd()
+    autocmd InsertLeave * call s:WordEnd() | call s:LineEnd()
     autocmd CursorMovedI * if !empty(s:word) && s:word.line != line('.') | call s:WordEnd() | endif
     autocmd VimEnter * if s:typing | call timer_start(10, function('s:AbbrevsLater'), {'repeat': -1}) | endif
     autocmd InsertEnter * if !empty(s:run) | let s:run.line = 0 | endif

@@ -201,19 +201,31 @@ function dress() {
   try { localStorage.setItem('jot-theme', JSON.stringify({ device: look.theme === '@device', theme: t.theme, bg })); } catch {} // for phone-theme.js
   statusBar(bg);
 }
-/** iOS can miss a new color, above all while the app is in the background; a tag that goes and
-    comes back a moment later makes it look again (a timer: frames stop while the app is hidden) */
+/** iOS takes the status bar's color from the fixed element at the top of the page, not from the
+    theme-color tag (only older ones do). While that element fills the screen, as body.phone does,
+    iOS keeps the color it first saw; a strip across the top that comes and goes makes it look
+    again. Over 10px high, or iOS ignores it. (a timer: frames stop while the app is hidden) */
 function statusBar(color) {
-  document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove());
+  if (color === statusBar.color) return; // text size, margins
+  statusBar.color = color;
+  document.querySelectorAll('meta[name=theme-color], #strip').forEach((m) => m.remove());
+  const strip = document.createElement('div');
+  strip.id = 'strip';
+  strip.style.cssText = 'position:fixed;top:0;left:0;right:0;height:16px;z-index:2147483647';
+  strip.style.background = color;
+  document.body.append(strip);
   clearTimeout(statusBar.t);
   statusBar.t = setTimeout(() => {
+    strip.remove();
     const m = document.createElement('meta');
     m.name = 'theme-color'; m.content = color;
     document.head.append(m);
-  }, 50);
+  }, 100);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) dress(); });
-addEventListener('pageshow', (e) => { if (e.persisted) dress(); });
+/** Back in the app: iOS may have missed a color meanwhile */
+const redress = () => { statusBar.color = null; dress(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) redress(); });
+addEventListener('pageshow', (e) => { if (e.persisted) redress(); });
 $('#readingStyle').onclick = $('#look').onclick = () => {
   const names = ['', '@device', ...Object.keys(themes.all)];
   sheet('Reading settings', `<div class="fields">

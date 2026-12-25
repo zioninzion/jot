@@ -32,6 +32,9 @@ export function unalign(src, out, at) {
   return [...src.slice(0, i < 0 ? src.length : i)].length;
 }
 
+/** How many spaces typed at the end of `before`, the source up to the cursor, are missing at the end of out */
+export const endSpaces = (before, out) => Math.max(0, /\s*$/.exec(before)[0].length - /\s*$/.exec(out)[0].length);
+
 /** [[line, from, to]] of a selection {from: [line, column], to: [line, column], kind: v, V or b}; columns
  *  count characters, `to` is past the last one. The result has indexes into each line */
 export function selected({ from, to, kind }, lines) {

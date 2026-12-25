@@ -7,7 +7,7 @@
 "   :keys          the line of keys at the bottom, off or on (:JotKeys)
 "   :JotNotes      list the notes in the notes folder (gl)
 "   :JotTrash      deleted notes, kept for 30 days (t in that list)
-"   :cursor        Vim's cursor in the preview, off or on (:JotCursor); :selection for the selection
+"   :cursor        Vim's cursor and selection in the preview, off or on (:JotCursor); :selection for the selection alone
 "   :typing        typing speed and time, by speaker (:JotTyping); :typing off stops counting
 "   :typing report speed and corrections by week, slow letter pairs, pauses, abbreviations, shortcuts
 "   :unused        shortcuts not used yet (:JotUnused)
@@ -142,6 +142,10 @@ function! s:Flush(timer) abort
   let s:timer = -1
   if !s:Running() || !s:Wanted()
     return
+  endif
+  if !empty(s:placed) && s:placed != [bufnr('%'), line('.')]
+    " typing and selecting go on from the click; moving away ends it
+    call s:Place(mode() ==# 'n' ? [] : [bufnr('%'), line('.')])
   endif
   let l:path = expand('%:p')
   let l:note = s:MessageOf(l:path)
@@ -631,14 +635,32 @@ function! s:ToggleSidebar() abort
   call s:Send({'toc': s:Toggle('outline')})
 endfunction
 
-" :cursor and :selection show Vim's cursor and selection in the preview
+" :cursor shows Vim's cursor and selection in the preview; :selection only the selection, or not. After a
+" click in the preview both show as well, s:placed being [buffer, line], until the cursor goes to another line
+let s:placed = []
 function! s:Marking() abort
-  let s:marking = {'cursor': s:Kept('cursor'), 'selection': s:Kept('selection')}
+  let l:cursor = s:Kept('cursor') || !empty(s:placed)
+  let s:marking = {'cursor': l:cursor, 'selection': filereadable(s:NotesDir() . '/.selection') ? s:Kept('selection') : l:cursor}
   return s:marking
 endfunction
 
+function! s:Place(at) abort
+  let l:changed = empty(s:placed) != empty(a:at)
+  let s:placed = a:at
+  if l:changed
+    call s:Send({'marks': s:Marking()})
+  endif
+endfunction
+
 function! s:ToggleMark(name) abort
-  let l:on = s:Toggle(a:name)
+  " from what shows now, which a click or another window may have made different from what is kept
+  let l:on = !(exists('s:marking') ? s:marking : s:Marking())[a:name]
+  call mkdir(s:NotesDir(), 'p')
+  call writefile([l:on], s:NotesDir() . '/.' . a:name)
+  if a:name ==# 'cursor'
+    let s:placed = []
+    call delete(s:NotesDir() . '/.selection') " it goes with the cursor again
+  endif
   call s:Send({'marks': s:Marking()})
   call s:Queue()
   echo 'jot: the ' . a:name . ' is ' . (l:on ? '' : 'not ') . 'shown in the preview'
@@ -702,6 +724,9 @@ function! s:GoLine(line, column, insert) abort
     call feedkeys("\<C-G>u", 'n')
   elseif a:insert
     call feedkeys(a:column >= strchars(l:text) ? 'A' : 'i', 'n')
+  endif
+  if a:column >= 0
+    call s:Place([bufnr('%'), line('.')])
   endif
   call s:Queue()
   redraw

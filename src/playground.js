@@ -816,8 +816,8 @@ function setup() {
     if (hit) goLine(hit.line); else say('no such point');
   }));
   const only = (name, text) => { ex('Jot' + name, 'Jot' + name, () => say(text)); ex(name.toLowerCase(), name.toLowerCase(), () => say(text)); };
-  only('Cursor', 'In jot, this shows Vim’s cursor in the preview, or hides it.');
-  only('Selection', 'In jot, this shows in the preview what is selected in Vim, or not.');
+  only('Cursor', 'In jot, this shows Vim’s cursor in the preview, with what is selected, or hides them.');
+  only('Selection', 'In jot, this shows or hides only what is selected in Vim.');
   only('Typing', 'In jot, this lists typing speed and time for each speaker. Practice is not counted.');
   only('Abbrevs', 'In jot, this lists the words you typed out that have an abbreviation. Practice is not counted.');
   only('Unused', 'In jot, this lists the shortcuts you have not used yet. Practice is not counted.');

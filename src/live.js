@@ -3,7 +3,7 @@ import './glass.js';
 import { render, escHtml } from './render.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { placeCard, versesHtml } from './verses.js';
-import { align, selected, unalign } from './cursor.js';
+import { align, endSpaces, selected, unalign } from './cursor.js';
 import { parseQuery, fetchVerses } from './bible.js';
 import { hymnUrl } from '../hymn-search.mjs';
 
@@ -101,9 +101,17 @@ function cursorRow(el, line) {
 /* :cursor and :selection: Vim's own, over the text */
 let marks = {}, insert = false, selection = null, cursorLine = 0;
 const caret = $('#caret');
+const pen = document.createElement('canvas').getContext('2d');
+/** How wide n spaces are in the font of a text node: the page leaves out those at the end of a line */
+function spaces(node, n) {
+  if (!n) return 0;
+  const s = getComputedStyle(node.parentElement);
+  pen.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+  return n * pen.measureText(' ').width;
+}
 function drawCaret() {
   const el = doc.children[cursorLine - 1];
-  caret.hidden = !((marks.cursor || placed) && el && el.offsetParent);
+  caret.hidden = !(marks.cursor && el && el.offsetParent);
   if (caret.hidden) return;
   const { nodes, text } = textOf(el), line = source[cursorLine - 1] || '', at = text ? columnIn(line, align(line, text)) : 0;
   const box = el.getBoundingClientRect(), style = getComputedStyle(el), size = parseFloat(style.fontSize);
@@ -111,7 +119,7 @@ function drawCaret() {
   if (text) {
     // past the last character, the place right after it
     const end = at >= text.length, r = rangeIn(nodes, end ? text.length - 1 : at, end ? text.length : at + 1)?.getBoundingClientRect();
-    if (r) { left = end ? r.right : r.left; top = r.top; height = r.height; if (!end && r.width > 1) width = r.width; }
+    if (r) { left = end ? Math.min(r.right + spaces(nodes.at(-1), endSpaces([...line].slice(0, column).join(''), text)), Math.max(r.right, box.right)) : r.left; top = r.top; height = r.height; if (!end && r.width > 1) width = r.width; }
   }
   caret.classList.toggle('insert', insert);
   Object.assign(caret.style, { left: left + scrollX + 'px', top: top + scrollY + 'px', height: height + 'px', width: (insert ? 2 : width) + 'px' });
@@ -178,9 +186,9 @@ function markToc() {
   if (y < box.scrollTop + 20 || y + b.offsetHeight > box.scrollTop + box.clientHeight - 20) box.scrollTop = y - box.clientHeight * .4;
 }
 /* the Mac app: a click in the text moves Vim's cursor there, and a double-click also starts typing.
-   The keys go to Vim, and its cursor shows from the first click on */
+   The keys go to Vim, which then shows its cursor here until it moves to another line */
 const app = window.webkit?.messageHandlers?.preview;
-let placed = false, still = 0, first = null;
+let still = 0, first = null;
 /** {line, column} under the pointer. on: the character there; otherwise the nearest gap between two */
 function placeAt(e, on) {
   let el = e.target.closest('.ln');
@@ -197,7 +205,7 @@ function placeAt(e, on) {
   return { line, column: unalign(src, text, at) };
 }
 const goTo = ({ line, column: at }, typing) => {
-  placed = true; still = line;
+  still = line;
   tell(`/goto?line=${line}&column=${at}${typing ? '&insert=1' : ''}`);
   app.postMessage('focus');
 };
@@ -308,7 +316,7 @@ es.onmessage = (e) => {
   if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
   if (m.folds) fold(m.folds);
   if (m.line) { column = m.column ?? 0; follow(m.line); column = m.column ?? 0; }
-  if (m.marks) { marks = m.marks; placed = false; }
+  if (m.marks) marks = m.marks;
   if (m.insert !== undefined) insert = !!m.insert;
   if (m.sel !== undefined) selection = m.sel || null;
   if (m.line) cursorLine = m.away ? 0 : m.line; // away: in the study note, which is not shown itself

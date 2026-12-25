@@ -195,9 +195,9 @@ While typing an ordinary note under an outline point, press `Ctrl-D` to move jus
 
 Press `gO` (capital O) to show only the outline in the preview, including nested points. Meanwhile `j` and `k` go from point to point. Press it again to restore notes, verses and folds.
 
-`:cursor` shows Vim's cursor in the preview, and `:selection` what is selected; the same command again hides it. jot remembers both.
+`:cursor` shows Vim's cursor in the preview, and what is selected; the same command again hides them. `:selection` shows or hides only what is selected. jot remembers both.
 
-**Typing in the preview.** In the Mac app, click a word in the preview and Vim's cursor goes there; double-click to start typing there. What you type goes to Vim, so abbreviations, the outline keys and undo work as always. From the first click on, the cursor shows in the preview, also without `:cursor`. A click below the note goes to its end; a click on a verse or a link still opens it, and dragging selects text to copy. Lists and the `:` line stay on the Vim side.
+**Typing in the preview.** In the Mac app, click a word in the preview and Vim's cursor goes there; double-click to start typing there. What you type goes to Vim, so abbreviations, the outline keys and undo work as always. After a click the cursor shows in the preview, also without `:cursor`, until you move it to another line in Vim. A click below the note goes to its end; a click on a verse or a link still opens it, and dragging selects text to copy. Lists and the `:` line stay on the Vim side.
 
 **Typing data.** `:typing` shows when you began and ended, how long you typed and how fast (WPM), for each speaker in this note and in all notes. Text counts for the speaker whose `Speaker:` line is above it. Breaks over five minutes are left out of the time, and pauses over five seconds out of the typing time. Only numbers are kept, never the text, in `~/jot-notes/.typing`; it is written when the speaker or the note changes, after a break and at the end, so it takes no noticeable time or battery. `:typing off` stops it. Typing on the phone is not counted.
 

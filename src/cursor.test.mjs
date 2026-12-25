@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { align, selected, unalign } from './cursor.js';
+import { align, endSpaces, selected, unalign } from './cursor.js';
 import { render } from './render.js';
 
 const seen = (line) => render([line])[0].html.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
@@ -25,6 +25,11 @@ test('a click in the rendered line finds its source column', () => {
   assert.equal(unalign('I. **Grace**', seen('I. **Grace**'), seen('I. **Grace**').length), 12);
   assert.equal(unalign('    I. ', seen('    I. '), 99), 7);
   assert.equal(unalign('    ', '', 0), 4);
+});
+
+test('spaces typed at the end of a line, which the page leaves out', () => {
+  for (const [before, n] of [['I. Grace', 0], ['I. Grace ', 1], ['I. Grace  ', 2], ['I. **Grace** ', 1]]) assert.equal(endSpaces(before, seen(before)), n, before);
+  assert.equal(endSpaces('a ', 'a '), 0);
 });
 
 test('selections by character, line and block', () => {

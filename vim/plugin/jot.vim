@@ -1228,6 +1228,7 @@ function! s:Stacked(layout) abort
   return a:layout[0] ==# 'row' ? max(l:all) : eval(join(l:all, '+'))
 endfunction
 
+let s:told = ''
 function! s:Room() abort
   if empty($JOT_WINDOW)
     return
@@ -1238,6 +1239,12 @@ function! s:Room() abort
   if l:room !=# s:room
     let s:room = l:room
     call echoraw("\<Esc>]5379;" . l:room . "\x07")
+  endif
+  " the app opens the same note when it changes to the editor without Vim
+  let l:note = &buftype ==# '' && filereadable(expand('%:p')) ? expand('%:p') : ''
+  if l:note !=# s:told && l:note !~# '[[:cntrl:]]'
+    let s:told = l:note
+    call echoraw("\<Esc>]5380;" . l:note . "\x07")
   endif
 endfunction
 

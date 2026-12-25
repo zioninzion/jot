@@ -19,6 +19,8 @@ window.start = ({ theme, font, size, meta }) => {
   term.onBinary((s) => tell({ binary: btoa(s) }));
   // from s:Room() in vim/plugin/jot.vim: "tall", or how many windows and how many other rows
   term.parser.registerOscHandler(5379, (room) => { tell({ room }); return true; });
+  // the note that is open, for the same note without Vim
+  term.parser.registerOscHandler(5380, (path) => { tell({ path }); return true; });
   term.onResize(({ cols, rows }) => tell({ cols, rows }));
   new ResizeObserver(() => fit.fit()).observe(document.getElementById('term'));
   fit.fit();

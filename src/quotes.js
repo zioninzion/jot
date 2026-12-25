@@ -97,7 +97,7 @@ export function authorOf(source) {
 }
 
 export function formatQuote(q, style = 'block') {
-  const cite = [q.author || authorOf(q.source), q.source, q.loc].filter(Boolean).join(', ');
+  const cite = q.cite || [q.author || authorOf(q.source), q.source, q.loc].filter(Boolean).join(', ');
   if (style === 'inline') return `"${q.text}" (${cite})`;
   return q.text.split('\n').map((l) => '> ' + l).join('\n') + `\n> — ${cite}`;
 }

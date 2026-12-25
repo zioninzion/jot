@@ -12,6 +12,32 @@ enum Test {
     Task { @MainActor in
       for s in steps {
         let (verb, rest) = s.firstIndex(of: " ").map { (String(s[..<$0]), String(s[s.index(after: $0)...])) } ?? (s, "")
+        let text0 = rest
+        if let p = PlainWindow.all.last, JotWindow.all.isEmpty || verb.hasPrefix("plain-") {
+          switch verb.replacingOccurrences(of: "plain-", with: "") {
+          case "js": log("js: \(String(describing: try? await p.view.callAsyncJavaScript(text0, arguments: [:], in: nil, contentWorld: .page)))"); continue
+          case "shot":
+            let c = WKSnapshotConfiguration(); c.afterScreenUpdates = true
+            if let i = try? await p.view.takeSnapshot(configuration: c) { try! NSBitmapImageRep(data: i.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/\(rest).png")) }
+            log("shot \(rest) title=\(p.window!.title)"); continue
+          case "type":
+            for c in rest.replacingOccurrences(of: "\\r", with: "\r").replacingOccurrences(of: "\\t", with: "\t") {
+              for t in [NSEvent.EventType.keyDown, .keyUp] {
+                let code: UInt16 = c == "\r" ? 36 : c == "\t" ? 48 : 0
+                p.window!.sendEvent(NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.window!.windowNumber, context: nil, characters: String(c), charactersIgnoringModifiers: String(c), isARepeat: false, keyCode: code)!)
+              }
+              try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            continue
+          case "switch": p.switchEditor(nil); continue
+          case "close": p.window!.performClose(nil); continue
+          case "quit": NSApp.terminate(nil); continue
+          case "wait", "args": break
+          default: log("?? \(s)"); continue
+          }
+        }
+        if verb == "wait" { try? await Task.sleep(nanoseconds: UInt64(Double(rest)! * 1e9)); continue }
+        if verb == "args" { delegate.open(rest.split(separator: " ").map(String.init)); continue }
         guard let w = JotWindow.all.last else { log("no window at \(s)"); exit(0) }
         let text = rest.replacingOccurrences(of: "\\r", with: "\r").replacingOccurrences(of: "\\e", with: "\u{1b}")
         switch verb {
@@ -44,13 +70,14 @@ enum Test {
           log("shot \(rest) title=\(w.window!.title)")
         case "drag": w.mouseDown = { true }; defer { w.mouseDown = { false } }; w.split.setPosition(w.split.bounds.height - Double(rest)!, ofDividerAt: 0)
         case "toggle": w.togglePreview(nil)
+        case "switch": w.switchEditor(nil)
         case "close": w.window!.performClose(nil)
         case "quit": NSApp.terminate(nil)
         default: log("?? \(s)")
         }
       }
       try? await Task.sleep(nanoseconds: 500_000_000)
-      log("windows left: \(JotWindow.all.count)"); exit(0)
+      log("windows left: \(JotWindow.all.count) and \(PlainWindow.all.count) without Vim"); exit(0)
     }
   }
 }

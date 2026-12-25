@@ -1,9 +1,9 @@
 import { icon } from './glass.js';
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, drawSelection, keymap, hoverTooltip } from '@codemirror/view';
-import { history, historyField, defaultKeymap, historyKeymap } from '@codemirror/commands';
+import { history, historyField, redo, selectAll, undo, defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { codeFolding, foldKeymap, indentUnit, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
-import { search, searchKeymap } from '@codemirror/search';
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { vim, Vim, getCM } from '@replit/codemirror-vim';
 import { get, put, del, all, uid, count } from './db.js';
 import { forget, keep, recover } from './rescue.js';
@@ -12,12 +12,14 @@ import { installCmdline } from './cmdline.js';
 import { BOOK_NAMES } from './bible.js';
 import { abbrevExtension, rawPanel, loadAbbrevText, runVimLines, abbrevs } from './abbrev.js';
 import { showState } from './vimstate.js';
-import { plain, plainKeys, putBelow } from './plain.js';
+import { change, plain, plainKeys, putBelow } from './plain.js';
+import * as desk from './desk.js';
+import { merge, movedTo } from './merge.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
 import { bestLine, prepare, rank } from './rank.js';
-import { loadQuotes, searchQuotes, saveQuote, deleteQuote, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
+import { loadQuotes, searchQuotes, saveQuote, deleteQuote, authorOf, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (tag, attrs = {}, ...kids) => {
@@ -48,6 +50,7 @@ export const FONTS = {
 };
 const DEFAULTS = { vim: true, font: 'Iowan Old Style', customFont: '', size: 20, lh: 1.6, width: 70, theme: 'dark', status: true, lsmId: '', lsmToken: '', translation: 'kjv', verseFmt: 'block' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lw.settings') || '{}'));
+if (desk.mac) S.vim = false; // there, Vim is a window of its own
 const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
 deviceTheme.addEventListener('change', () => { if (S.theme === 'system') applySettings(); });
 function applySettings() {
@@ -63,6 +66,7 @@ function applySettings() {
   if (!S.vim) document.body.dataset.mode = 'plain';
   else if (document.body.dataset.mode === 'plain') document.body.dataset.mode = 'normal';
   localStorage.setItem('lw.settings', JSON.stringify(S));
+  desk.tell({ page: getComputedStyle(document.body).backgroundColor });
   view && view.requestMeasure();
 }
 
@@ -205,6 +209,7 @@ const extensions = () => [
   EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
 ];
 
+const blank = () => ({ id: desk.mac ? desk.newName() : uid(), created: Date.now(), saved: false });
 const makeState = (doc = '') => EditorState.create({ doc, extensions: extensions() });
 
 function titleOf(text) {
@@ -235,15 +240,16 @@ function snapshot() {
 
 async function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
-  if (!view || !cur.id) return;
+  if (!view || !cur.id || cur.deleted) return;
   if (!view.state.doc.toString().trim() && !cur.saved) { dirty = false; markDirty(); return; } // never persist untouched blanks
   const mine = cur, rec = snapshot(), { note } = rec; // another note may be open when it is done
   const changed = dirty || !mine.saved;
   dirty = false;
   if (changed) saving.set(note.id, rec);
   try {
-    if (changed) await put('notes', note);
-    await put('kv', rec.state, 'state:' + note.id);
+    const got = changed && await put('notes', note);
+    if (desk.mac && got) takeIn(mine, got);
+    await put('kv', rec.state, 'state:' + mine.id);
     mine.saved = true;
     forget(localStorage, note);
   } catch (e) { if (cur === mine) dirty = true; else keep(localStorage, rec); msg('save failed: ' + e.message, 5000); }
@@ -251,8 +257,42 @@ async function saveNow() {
   markDirty();
 }
 
+/** In the Mac app, a note can also change in Vim, on the phone or on another Mac. What desk.js says of that
+ *  goes into the editor, with what was typed meanwhile */
+function takeIn(mine, got) {
+  if (got.copy) {
+    del('kv', 'state:' + mine.id);
+    mine.id = got.copy;
+    return msg(`this note also changed elsewhere; what you wrote is now in “${got.copy.replace(/\.md$/, '')}”`, 8000);
+  }
+  if (got.theirs === undefined || cur !== mine) return;
+  const ours = view.state.doc.toString(), next = merge(got.was, ours, got.theirs);
+  if (next === null) return; // the same words: the next save puts this version beside it
+  if (next !== ours) {
+    const { anchor, head } = view.state.selection.main;
+    view.dispatch({ changes: change(ours, next), selection: { anchor: movedTo(ours, next, anchor), head: movedTo(ours, next, head) }, annotations: Transaction.addToHistory.of(false) });
+  }
+  got.accept();
+  dirty = next !== got.theirs;
+  markDirty();
+}
+let missing = 0;
+async function lookAgain() {
+  const mine = cur, id = cur.id;
+  if (!mine.saved || dirty || saving.size) return;
+  const got = await desk.notes.look(id).catch(() => null);
+  if (cur !== mine || mine.id !== id || !got) { missing = 0; return; }
+  if (!got.gone) { missing = 0; return takeIn(mine, got); }
+  if (++missing < 2) return; // it may only be changing places
+  missing = 0;
+  mine.saved = false;
+  desk.notes.forget(id);
+  msg('this note was moved or deleted elsewhere; typing here saves it again', 8000);
+}
+
 /** When the page goes away: saves, and keeps a copy of what may not be saved in time */
 function leave() {
+  if (cur.deleted) return;
   for (const rec of saving.values()) keep(localStorage, rec);
   if (dirty && (cur.saved || view.state.doc.toString().trim())) keep(localStorage, snapshot());
   if (dirty || cur.saved) saveNow();
@@ -260,7 +300,7 @@ function leave() {
 
 function openSample() {
   saveNow();
-  cur = { id: uid(), created: Date.now(), saved: false }; // only saved if you edit it
+  cur = blank(); // only saved if you edit it
   showState(view, makeState(SAMPLE));
   afterLoad();
   if (!outlineOpen()) toggleOutline(false);
@@ -269,7 +309,7 @@ function openSample() {
 
 function newNote() {
   saveNow();
-  cur = { id: uid(), created: Date.now(), saved: false };
+  cur = blank();
   showState(view, makeState(''));
   afterLoad();
 }
@@ -279,7 +319,7 @@ async function openNote(id) {
   await saveNow();
   await maybeDropEmpty();
   const [n, st] = await Promise.all([get('notes', id), get('kv', 'state:' + id)]);
-  if (!n) return msg('note not found');
+  if (!n) { if (!cur.saved) newNote(); return msg('note not found'); }
   let state;
   try {
     state = st && st.json && st.json.doc === n.text ? EditorState.fromJSON(st.json, { extensions: extensions() }, { history: historyField }) : makeState(n.text);
@@ -315,6 +355,7 @@ function scheduleOutline() { clearTimeout(outlineTimer); outlineTimer = setTimeo
 function renderOutline() {
   const doc = view.state.doc;
   const loc = locate(doc, view.state.selection.main.head);
+  if (desk.mac) desk.tell({ title: doc.length ? titleOf(doc.sliceString(0, 3000)) : 'jot' });
   // breadcrumb + where inside the point you are
   const crumb = loc.chain.map((c) => (/^#/.test(c.marker) ? (c.text.length > 24 ? c.text.slice(0, 22) + '…' : c.text) : c.marker.replace(/\.$/, ''))).join(' › ');
   $('#crumb').textContent = crumb ? `${crumb}${loc.within && loc.within.line ? `  ·  ${loc.within.line}/${loc.within.total}` : ''}` : '';
@@ -513,7 +554,7 @@ async function notesPalette(initial = '') {
         if (armed !== n.id) { armed = n.id; return p.redraw(); }
         await del('notes', n.id); await del('kv', 'state:' + n.id);
         notes = notes.filter((x) => x.id !== n.id);
-        if (n.id === cur.id) { cur.saved = false; newNote(); }
+        if (n.id === cur.id) { cur.deleted = true; newNote(); }
         armed = null; p.redraw(); msg('deleted “' + n.title + '”');
       },
     },
@@ -532,6 +573,7 @@ async function renderVerses(dom, ref) {
   }
 }
 
+const copyText = (text) => (desk.mac ? desk.tell({ copy: text }) : navigator.clipboard.writeText(text));
 let popState = null;
 function showVersePopup(ref, anchorPos) {
   closePopup();
@@ -559,7 +601,7 @@ function verseText(r, style) {
 function popupDo(k) {
   const r = popState.body._verses;
   if (k === 'q') closePopup();
-  else if (k === 'y' && r) { navigator.clipboard.writeText(r.verses.map((v) => `${v.ref} ${v.text}`).join('\n')); msg('copied'); closePopup(); }
+  else if (k === 'y' && r) { copyText(r.verses.map((v) => `${v.ref} ${v.text}`).join('\n')); msg('copied'); closePopup(); }
   else if ((k === 'i' || k === 'a') && r) {
     if (k === 'i' && !S.vim) putBelow(view, popState.anchorPos ?? view.state.selection.main.head, verseText(r, 'block'));
     else if (k === 'a' || typing()) {
@@ -616,6 +658,8 @@ function verseLookup(initial = '') {
 
 /* ───────────────────────── quotes ───────────────────────── */
 let lastQuoteQuery = '';
+// in the Mac app, quotes are those of the quote folder and the footnotes, as in Vim
+const onMinistryBooks = desk.mac ? (q) => desk.ministry(q).catch((e) => msg(e.message)) : searchMinistryBooks;
 async function quotePalette() {
   const wasInsert = typing();
   await loadQuotes();
@@ -638,25 +682,25 @@ async function quotePalette() {
     initial: lastQuoteQuery,
     wide: true,
     preview: true,
-    empty: 'No matching quotes. <b>Ctrl-N</b> add one · <b>Ctrl-O</b> search ministrybooks.org · ' + (S.vim ? '<b>:importbook</b> load .txt or .md books you own' : 'add books you own in Settings'),
-    foot: '<b>Enter</b> insert block · <b>Shift-Enter</b> inline · <b>Ctrl-N</b> new · <b>Ctrl-E</b> edit · <b>Ctrl-D</b>×2 delete · <b>Ctrl-O</b> search ministrybooks.org',
-    items: (q) => {
+    empty: desk.mac ? 'No matching quotes. Type a few words · <b>Ctrl-N</b> add one · <b>Ctrl-O</b> search ministrybooks.org' : 'No matching quotes. <b>Ctrl-N</b> add one · <b>Ctrl-O</b> search ministrybooks.org · ' + (S.vim ? '<b>:importbook</b> load .txt or .md books you own' : 'add books you own in Settings'),
+    foot: desk.mac ? '<b>Enter</b> insert block · <b>Shift-Enter</b> inline · <b>Ctrl-N</b> new · <b>Ctrl-O</b> search ministrybooks.org' : '<b>Enter</b> insert block · <b>Shift-Enter</b> inline · <b>Ctrl-N</b> new · <b>Ctrl-E</b> edit · <b>Ctrl-D</b>×2 delete · <b>Ctrl-O</b> search ministrybooks.org',
+    items: async (q) => {
       lastQuoteQuery = q;
-      return searchQuotes(q).map((x) => ({
+      return (desk.mac ? q.trim() ? await desk.quotes(q) : [] : searchQuotes(q)).map((x) => ({
         label: `${escHtml(x.text.slice(0, 140))}${x.text.length > 140 ? '…' : ''}${armed === x.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`,
-        detail: escHtml([x.source, x.loc].filter(Boolean).join(' · ')),
+        detail: escHtml(x.cite || [x.source, x.loc].filter(Boolean).join(' · ')),
         preview: `<div class="q-text">${escHtml(x.text)}</div><div class="q-src">— ${escHtml(formatQuote(x).split('\n').pop().slice(4))}</div>${x.tags ? `<div class="q-tags">${escHtml(x.tags)}</div>` : ''}`,
         value: x,
       }));
     },
     onPick: (q, e) => insert(q, e && e.shiftKey ? 'inline' : 'block'),
-    onEnter: (q, query, e) => { if (q) insert(q, e.shiftKey ? 'inline' : 'block'); else if (query.trim()) searchMinistryBooks(query.replace(/^(wn|wl|ls):?\s+/i, '')); },
+    onEnter: (q, query, e) => { if (q) insert(q, e.shiftKey ? 'inline' : 'block'); else if (query.trim()) onMinistryBooks(query.replace(/^(wn|wl|ls):?\s+/i, '')); },
     keys: {
       n: () => addQuoteForm({ text: '' }),
-      e: (q) => q && addQuoteForm(q),
-      o: (_, query) => searchMinistryBooks(query.replace(/^(wn|wl|ls):?\s+/i, '') || 'Christ'),
+      ...(desk.mac ? {} : { e: (q) => q && addQuoteForm(q) }),
+      o: (_, query) => onMinistryBooks(query.replace(/^(wn|wl|ls):?\s+/i, '') || 'Christ'),
       d: async (q) => {
-        if (!q) return;
+        if (!q || desk.mac) return;
         if (armed !== q.id) { armed = q.id; return p.redraw(); }
         await deleteQuote(q.id); armed = null; p.redraw(); msg('quote deleted');
       },
@@ -678,13 +722,17 @@ function addQuoteForm(q = {}) {
   const save = async () => {
     if (!ta.value.trim()) return msg('quote text is empty');
     localStorage.setItem('lw.lastSource', src.value.trim());
-    await saveQuote({ ...q, text: ta.value.trim(), source: src.value.trim(), loc: loc.value.trim(), tags: tags.value.trim() });
+    const from = src.value.trim();
+    if (desk.mac) {
+      if (!from) return msg('say where it is from');
+      try { await desk.addQuote(ta.value, [authorOf(from), from, loc.value.trim()].filter(Boolean).join(', ')); } catch (e) { return msg(e.message, 5000); }
+    } else await saveQuote({ ...q, text: ta.value.trim(), source: src.value.trim(), loc: loc.value.trim(), tags: tags.value.trim() });
     closeOverlay();
     msg('quote saved to library');
   };
   const box = h('div', { class: 'pal form' },
     h('div', { class: 'f-title' }, q.id ? 'Edit quote' : 'Add quote to library'),
-    ta, src, loc, tags, dl,
+    ta, src, loc, desk.mac ? null : tags, dl,
     h('div', { class: 'pal-foot', html: '<b>Cmd/Ctrl-Enter</b> save · <b>Esc</b> cancel · tip: copy a paragraph on ministrybooks.org, then ' + (S.vim ? '<b>:addquote</b> pastes it' : 'paste it here') }));
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); }
@@ -714,9 +762,9 @@ function applyAbbrev(text, quiet) {
 }
 async function syncAbbrevFromServer(quiet = true) {
   try {
-    const r = await fetch('abbrev.vim', { cache: 'no-cache' });
-    if (!r.ok) throw new Error('not served');
-    const text = await r.text();
+    const r = desk.mac ? null : await fetch('abbrev.vim', { cache: 'no-cache' });
+    if (r && !r.ok) throw new Error('not served');
+    const text = r ? await r.text() : await desk.abbrev();
     const prev = await get('kv', 'abbrev');
     if (!prev || prev.text !== text || !quiet) {
       await put('kv', { text, at: Date.now(), from: 'server' }, 'abbrev');
@@ -766,7 +814,7 @@ function settingsPanel() {
   [...fontSel.options].forEach((o) => (o.style.fontFamily = FONTS[o.value]));
   const editing = h('select', {}, h('option', { value: 'plain' }, 'Click and type'), h('option', { value: 'vim' }, 'Vim keys'));
   editing.value = S.vim ? 'vim' : 'plain';
-  editing.onchange = () => setVim(editing.value === 'vim');
+  editing.onchange = () => (desk.mac ? switchToVim() : setVim(editing.value === 'vim'));
   const button = (label, fn) => h('button', { type: 'button', onclick: fn }, label);
   const status = h('input', { type: 'checkbox' }); status.checked = S.status; status.onchange = () => { S.status = status.checked; applySettings(); };
   const box = h('div', { class: 'pal form settings' },
@@ -786,13 +834,13 @@ function settingsPanel() {
     h('div', { class: 's-sec' }, `Abbreviations: ${abbrevs.size.toLocaleString()} loaded`),
     h('div', { class: 's-btns' },
       h('button', { onclick: () => syncAbbrevFromServer(false).then((ok) => !ok && msg('no server copy — use “Load file…”')) }, 'Reload ~/.abbrev.vim'),
-      h('button', { onclick: sourceAbbrevFile }, 'Load file…')),
-    h('div', { class: 's-sec' }, 'Notes are kept in this browser: clearing its data deletes them'),
-    h('div', { class: 's-btns' },
+      desk.mac ? null : h('button', { onclick: sourceAbbrevFile }, 'Load file…')),
+    h('div', { class: 's-sec' }, desk.mac ? 'Notes are files in the notes folder, with earlier versions; Vim and the phone use the same ones' : 'Notes are kept in this browser: clearing its data deletes them'),
+    h('div', { class: 's-btns' }, ...(desk.mac ? [button('Show in Finder', () => saveNow().then(() => desk.reveal(cur.saved ? cur.id : '')))] : [
       button('Back up everything', exportAll),
       button('Restore or import…', importAll),
       button('Save this note as a file', saveAs),
-      button('Import books to quote…', importBooks),
+      button('Import books to quote…', importBooks)]),
       button('Delete this note', () => { if (confirm(`Delete “${titleOf(view.state.doc.toString())}”?`)) { closeOverlay(); deleteNote(); } })),
     h('div', { class: 'pal-foot', html: '<b>Esc</b> close · changes apply instantly' }));
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); } });
@@ -813,8 +861,11 @@ async function exportAll() {
 }
 const saveAs = (name) => download(((typeof name === 'string' && name) || titleOf(view.state.doc.toString())).replace(/[\\/:*?"<>|]/g, '') + '.md', view.state.doc.toString(), 'text/markdown');
 async function deleteNote() {
-  if (cur.saved) { await del('notes', cur.id); await del('kv', 'state:' + cur.id); }
-  cur.saved = false; newNote(); msg('note deleted');
+  const { id, saved } = cur;
+  cur.deleted = true; // or it would be saved again
+  if (saved) { await desk.notes?.idle(); await del('notes', id); await del('kv', 'state:' + id); }
+  forget(localStorage, { id, updated: Infinity });
+  newNote(); msg(desk.mac ? 'moved to the trash (kept for 30 days)' : 'note deleted');
 }
 async function importAll() {
   const files = await pickFile('.json,.md,.txt', true);
@@ -903,7 +954,8 @@ const PLAIN_HELP = `
 <tr><td>${MOD}-Z · ${MAC ? 'Shift-Cmd-Z' : 'Ctrl-Y'}</td><td>undo / redo — history survives closing</td></tr>
 <tr><td>${MOD}-F</td><td>find and replace in this note</td></tr>
 <tr><th colspan=2>Notes · outline</th></tr>
-<tr><td>${MOD}-P</td><td>open / search notes</td></tr>
+${desk.mac ? '<tr><td>Cmd-N</td><td>new note, in a window of its own</td></tr>' : ''}
+<tr><td>${desk.mac ? 'Cmd-O' : MOD + '-P'}</td><td>open / search notes</td></tr>
 <tr><td>${MOD}-\\</td><td>outline panel; click a point to go there, Alt-click to add a note to it</td></tr>
 <tr><td>${MAC ? 'Cmd-Alt-[ · Cmd-Alt-]' : 'Ctrl-Shift-[ · Ctrl-Shift-]'}</td><td>hide / show what is under this point</td></tr>
 <tr><th colspan=2>Bible · quotes</th></tr>
@@ -911,7 +963,7 @@ const PLAIN_HELP = `
 <tr><td>${MOD}-click · ${MOD}-K</td><td>open the verses of a reference, to insert or copy them</td></tr>
 <tr><td>${MOD}-'</td><td>search & insert a quote</td></tr>
 <tr><th colspan=2>Other</th></tr>
-<tr><td>${MOD}-,</td><td>settings: font, theme, backup, Vim keys</td></tr>
+<tr><td>${MOD}-,</td><td>settings: font, theme, ${desk.mac ? 'Vim' : 'backup, Vim keys'}</td></tr>
 </table>`;
 // Searchable help: type to filter (all words must match a row or its section title).
 // ↑/↓ or Ctrl-N/P scroll, Esc closes. `:help fold` opens it pre-filtered.
@@ -1089,6 +1141,41 @@ function globalKeys(e) {
   else if (k === 's') go(() => { saveNow(); msg('saved'); });
 }
 
+/* ───────────────────────── in the Mac app ───────────────────────── */
+/** Saves, and says whether everything is saved. For closing the window */
+async function saved() {
+  await saveNow();
+  await desk.notes.idle();
+  if (dirty) await saveNow();
+  return !dirty;
+}
+let root = '';
+async function switchToVim() {
+  if (await saved()) desk.tell({ vim: cur.saved ? [root + '/' + cur.id] : [] });
+  else msg('this note could not be saved, so it stays open here', 5000);
+}
+/** window.jotArgs: the words after `jot app` */
+async function startMac() {
+  // what app/jot.swift calls for its menu
+  window.jotMac = {
+    saved, switchToVim, notes: () => notesPalette(), settings: settingsPanel, help: () => showHelp(), outline: () => toggleOutline(),
+    undo: () => undo(view), redo: () => redo(view), all: () => { view.focus(); selectAll(view); }, find: () => openSearchPanel(view),
+    size: (n) => { S.size = n ? Math.min(48, Math.max(10, S.size + n)) : DEFAULTS.size; applySettings(); },
+  };
+  setInterval(lookAgain, 2000);
+  window.addEventListener('focus', lookAgain);
+  try {
+    const args = window.jotArgs || [], got = await desk.open(args);
+    root = got.root;
+    if (got.vim) desk.tell({ vim: args, for: 'this' });
+    else if (got.list !== undefined) notesPalette(got.list);
+    else if (got.path) {
+      if (await get('notes', got.path)) await openNote(got.path);
+      else cur.id = got.path; // a new note with this name
+    }
+  } catch (e) { msg('the notes folder could not be opened: ' + e.message, 20000); }
+}
+
 /* ───────────────────────── boot ───────────────────────── */
 function editorTools() {
   const tools = $('#tools');
@@ -1116,7 +1203,7 @@ function boot() {
   recover(localStorage, { get, put }).catch((e) => console.error(e));
   editorTools();
   applySettings();
-  cur = { id: uid(), created: Date.now(), saved: false };
+  cur = blank();
   view = new EditorView({ state: makeState(''), parent: $('#ed') });
   window.lw = { view, S, Transaction };
   setupVim();
@@ -1136,6 +1223,7 @@ function boot() {
   view.focus();
   renderOutline();
   welcomeNew();
+  if (desk.mac) startMac();
   if (location.hash === '#sample') { window.history.replaceState(null, '', location.pathname); openSample(); }
 
   window.addEventListener('keydown', globalKeys, true);
@@ -1159,7 +1247,7 @@ function boot() {
   setTimeout(async () => {
     await loadAbbrevsFromCache();
     syncAbbrevFromServer(true);
-    if ('serviceWorker' in navigator && location.protocol !== 'file:' && !import.meta.env.DEV) navigator.serviceWorker.register('sw.js');
+    if (!desk.mac && 'serviceWorker' in navigator && location.protocol !== 'file:' && !import.meta.env.DEV) navigator.serviceWorker.register('sw.js');
   }, 0);
 }
 boot();

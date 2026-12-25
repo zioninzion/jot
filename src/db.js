@@ -1,4 +1,6 @@
-// Minimal promise wrapper around IndexedDB.
+// Minimal promise wrapper around IndexedDB. In the Mac app the notes are files instead (desk.js).
+import { notes as desk } from './desk.js';
+const filed = (store) => desk && store === 'notes';
 let dbp;
 export const db = () => (dbp ||= open('jot').then(bringOver));
 function open(name) {
@@ -50,10 +52,10 @@ const tx = async (store, mode, fn) => {
     t.onerror = () => rej(t.error);
   });
 };
-export const get = (store, key) => tx(store, 'readonly', (s) => s.get(key));
-export const put = (store, val, key) => tx(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key)));
-export const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
-export const all = (store) => tx(store, 'readonly', (s) => s.getAll());
-export const count = (store) => tx(store, 'readonly', (s) => s.count());
+export const get = (store, key) => filed(store) ? desk.get(key) : tx(store, 'readonly', (s) => s.get(key));
+export const put = (store, val, key) => filed(store) ? desk.put(val) : tx(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key)));
+export const del = (store, key) => filed(store) ? desk.del(key) : tx(store, 'readwrite', (s) => s.delete(key));
+export const all = (store) => filed(store) ? desk.all() : tx(store, 'readonly', (s) => s.getAll());
+export const count = (store) => filed(store) ? desk.count() : tx(store, 'readonly', (s) => s.count());
 export const putMany = (store, vals) => tx(store, 'readwrite', (s) => { for (const v of vals) s.put(v); });
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

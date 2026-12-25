@@ -26,11 +26,11 @@ Setup asks four things, and Enter is always a good answer: whether to download t
 | Good for | trying jot, or a computer that is not a Mac | keeping your notes on a Mac |
 | Notes are kept | inside that browser; clearing its data deletes them | as files in `~/jot-notes`, with earlier versions |
 | Backup | `:export`, when you run it | by itself, to iCloud Drive if you use it |
-| Vim | built in, with the common keys, or none: click and type | your own, with your `.vimrc` |
+| Vim | built in, with the common keys, or none: click and type | your own, with your `.vimrc`, or none: click and type |
 
 `bin/jot` alone is the same as the Mac app, with the preview in your browser. Both, and the phone, use `~/jot-notes`.
 
-**Without Vim.** In the web app, open **Settings** (the sliders at the top right) and set **Editing** to **Click and type**, or type `:plain`. Then it is an ordinary editor: click anywhere and type, select with the mouse, `Cmd-Z` and `Cmd-F` as everywhere (`Ctrl` on Windows and Linux). `Enter` after a point starts the next one (`A.` → `B.`), and again leaves the line for a note; `Tab` and `Shift-Tab` move a point down or up a level. Hover over a reference to read it, or `Cmd`-click it to insert or copy the verses. The **?** button lists the rest. Backup, import and deleting a note are at the end of Settings. The browser remembers the choice, and switching keeps the note and its undo. The Mac app always uses Vim.
+**Without Vim.** In the web app, open **Settings** (the sliders at the top right) and set **Editing** to **Click and type**, or type `:plain`. Then it is an ordinary editor: click anywhere and type, select with the mouse, `Cmd-Z` and `Cmd-F` as everywhere (`Ctrl` on Windows and Linux). `Enter` after a point starts the next one (`A.` → `B.`), and again leaves the line for a note; `Tab` and `Shift-Tab` move a point down or up a level. Hover over a reference to read it, or `Cmd`-click it to insert or copy the verses. The **?** button lists the rest. Backup, import and deleting a note are at the end of Settings. The browser remembers the choice, and switching keeps the note and its undo. In the Mac app, choose **View → Click and Type (Without Vim)**; see [below](#the-mac-app-without-vim).
 
 New to jot or to Vim? Type `:tutorial` in the web app for 16 short lessons, each with a practice note where you can try the shortcuts in any order.
 
@@ -78,6 +78,12 @@ On macOS 26 or later, the floating glass toolbar in the preview opens the notes 
 On the first launch, choose **Start Tutorial** to practice with simulated notes, or **Not Now** to be asked next time. Check **Don’t ask again** before dismissing to skip future invitations. Starting the tutorial also turns off the invitation. Open **Help → Jot Tutorial** anytime to resume, replay a lesson or search for a shortcut. Progress is stored on this Mac.
 
 `Cmd-N` new note, `Cmd-O` the list of notes, `Cmd-\` hides or shows the preview, `Cmd-Return` full screen, `Cmd-+` / `Cmd--` / `Cmd-0` text size of the Vim side. Closing the window saves and quits Vim, and quitting Vim closes the window. Clicking in the preview works (verses, study); typing always goes to Vim. The app runs Vim itself, so there is no web address that leads to the terminal.
+
+### The Mac app without Vim
+
+**View → Click and Type (Without Vim)** opens the note you are in again in the web app's editor, and new windows are of this kind until you choose it once more. It works on the same `~/jot-notes`, with the same abbreviations, verses, quotes, trash, version history and backup. A note can be open in Vim, on the phone and here at once: changes from elsewhere show within a few seconds, and are put together as [on the phone](#on-the-phone).
+
+`Cmd-N` opens a new note in its own window, `Cmd-O` the list of notes, `Shift-Cmd-O` the outline, `Cmd-F` finds, and `Cmd-,` has the settings. `jot app NAME`, `jot app ls` and `jot app last` work too. What only Vim has still opens there: the trash, quotes to find later and ideas. Study sessions, speakers, hymns, dates, notes on a word, printing and `:theme` also need Vim or the phone.
 
 ## Importing outlines
 
@@ -282,6 +288,8 @@ share.mjs       formatted copy, HTML and PDF (print.mjs: the printed page, bin/p
 import.mjs      outline importer (bin/import.mjs: the command, pdf-rows.mjs: PDF, bin/ocr.swift: scans)
 trash.mjs       delete, restore, move; empties the trash after 30 days
 phone.mjs       phone server: sync, and who may ask
+desk.mjs        the notes folder for the Mac app without Vim (src/desk.js: the page's side)
+notes.mjs       writes a note that may have changed elsewhere, for both
 merge.mjs       two versions of a note put together, for Vim and between Macs (src/merge.js: how)
 src/phone.js    phone app (src/edit.js: outline keys, src/study.js: study notes; keep in step with jot.vim)
 bin/phone       sets it up

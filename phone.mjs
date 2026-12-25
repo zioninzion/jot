@@ -6,14 +6,13 @@ import { homedir } from 'node:os';
 import { library } from './library.mjs';
 import { pdf } from './share.mjs';
 import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { dirname, extname, join } from 'node:path';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { merge } from './src/merge.js';
+import { change as edit, hash, read, write as put } from './notes.mjs';
 import * as trash from './trash.mjs';
 import { NOTES, inside, isNote } from './trash.mjs';
 
@@ -21,8 +20,6 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url)), DIST = join(ROOT, 'di
 const PORT = +process.env.PORT || 4749;
 const TEST = process.env.JOT_PHONE_TEST === '1'; // answer localhost without Tailscale
 const run = promisify(execFile), zip = promisify(gzip);
-const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
-const pad = (n) => String(n).padStart(2, '0');
 
 /* who may ask */
 let me, asked = 0;
@@ -47,17 +44,7 @@ async function allowed(req) {
 }
 
 /* the notes folder */
-const read = (p) => readFile(join(NOTES, p), 'utf8').catch((e) => { if (e.code === 'ENOENT') return null; throw e; });
-async function write(p, text) {
-  if (!isNote(p)) throw new Error('not a note name: ' + p);
-  const file = join(NOTES, p);
-  await mkdir(dirname(file), { recursive: true });
-  if (!await inside(p)) throw new Error('outside the notes folder: ' + p);
-  const temp = join(dirname(file), `.phone-${process.pid}.swx`); // a name the backup skips
-  await writeFile(temp, text);
-  await rename(temp, file);
-  backUp();
-}
+async function write(p, text) { await put(p, text); backUp(); }
 let timer;
 // A minute after the last change. Only the version history: macOS keeps background jobs out of
 // iCloud Drive, so that copy is made when `jot` is next started.
@@ -87,26 +74,11 @@ async function allNotes() {
   return out;
 }
 
-/** One edit made on the phone, on top of the version it had (base; null = new note).
- *  If the note changed here too, the changes of both go into it (was: the text of the version the phone had).
- *  When both changed the same words, both are kept: the phone's goes beside it under a new name. */
-async function change({ path, base, was, text }) {
-  if (!isNote(path) || typeof text !== 'string') return { path, error: 'not a note' };
-  const now = await read(path);
-  if (now === text) return { path, rev: hash(text) };
-  if (now === null || hash(now) === base) { await write(path, text); return { path, rev: hash(text) }; }
-  const merged = typeof was === 'string' && hash(was) === base ? merge(was, now, text) : null;
-  if (merged !== null) {
-    if (merged !== now) await write(path, merged);
-    return { path, rev: hash(merged), sent: hash(text) };
-  }
-  const d = new Date(), stamp = `phone ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
-  for (let i = 1; ; i++) {
-    const copy = path.replace(/\.md$/, ` (${stamp}${i > 1 ? ` ${i}` : ''}).md`), there = await read(copy);
-    if (there === null) await write(copy, text);
-    else if (there !== text) continue;
-    return { path, rev: hash(now), copy };
-  }
+/** One edit made on the phone, see notes.mjs */
+async function change(c) {
+  const { text, ...r } = await edit(c, 'phone');
+  backUp();
+  return r;
 }
 
 const IDEAS = '# Ideas\n\n## Inbox\n\n## Doing now\n\n## Vibe coding\n\n## Other projects\n\n## Parked\n';

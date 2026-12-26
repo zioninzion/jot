@@ -1,30 +1,129 @@
 #!/bin/sh
 # jot app [the same words as jot]   Vim and the preview in one window, as a Mac app
 # jot app build                     build it again (this happens by itself when it changed)
-# The app is ~/Applications/jot.app; it runs this folder's jot.
+# jot app pack                      make build/jot.app, which needs neither this folder nor Node.js, for any
+#                                   Mac with the same kind of processor; without Bible text, footnotes, hymns, volumes
+# jot app pack --mine               the same with them, for your own Macs only: do not share it
+# The app is ~/Applications/jot.app; it runs this folder's jot. A packed one runs the jot inside it.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=${JOT_APP:-$HOME/Applications/jot.app}
+packed=
+case $root in *.app/Contents/Resources/jot) packed=1; app=${root%/Contents/Resources/jot} ;; esac
 bin=$app/Contents/MacOS/jot
-make() {
-  command -v swiftc > /dev/null || { echo "jot: building the app needs Apple's command line tools: xcode-select --install" >&2; exit 1; }
-  [ -f "$root/dist/term.html" ] && [ -f "$root/dist/tutorial.html" ] || { echo "jot: run npm run build in $root first" >&2; exit 1; }
+new= parts=
+trap 'rm -rf ${new:+"$new"} ${parts:+"$parts"}' EXIT
+fail() { echo "jot: $1" >&2; exit 1; }
+swift() { # for macOS 14 and later, whatever this Mac has
+  xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" "$@"
+}
+# the app itself, without what it runs, in $new/jot.app
+shell() {
+  command -v swiftc > /dev/null || fail "building the app needs Apple's command line tools: xcode-select --install"
   new=$(mktemp -d)
   c=$new/jot.app/Contents
   mkdir -p "$c/MacOS" "$c/Resources"
   # shellcheck disable=SC2086
-  swiftc -O -parse-as-library -swift-version 5 $JOT_SWIFT -o "$c/MacOS/jot" "$root/app/jot.swift" -framework Cocoa -framework WebKit
+  swift -parse-as-library $JOT_SWIFT -o "$c/MacOS/jot" "$root/app/jot.swift" -framework Cocoa -framework WebKit
   sips -s format icns -z 512 512 "$root/public/phone-icon.png" --out "$c/Resources/jot.icns" > /dev/null
   cp "$root/app/Info.plist" "$c/Info.plist"
-  plutil -replace JotRoot -string "$root" "$c/Info.plist"
-  codesign --force -s - "$new/jot.app" 2> /dev/null
-  mkdir -p "$(dirname "$app")"
-  rm -rf "$app"
-  mv "$new/jot.app" "$app"
-  rmdir "$new"
 }
+# signs it and puts it in place of $1
+place() {
+  codesign --force -s - "$new/jot.app" 2> /dev/null || fail 'could not sign the app'
+  mkdir -p "$(dirname "$1")"
+  rm -rf "$1"
+  mv "$new/jot.app" "$1"
+  rm -rf "$new"
+}
+make() {
+  [ -f "$root/dist/term.html" ] && [ -f "$root/dist/tutorial.html" ] || fail "run npm run build in $root first"
+  shell
+  plutil -replace JotRoot -string "$root" "$c/Info.plist"
+  place "$app"
+}
+
+# Node.js as nodejs.org makes it: Homebrew's needs libraries that other Macs do not have
+node_version=26.12.0
+node_arm64=2a154d4a5458930e0a2d6a1ecf64eddf5a2b3e1c13636b609c2ecb042e8c4553
+node_x64=878ecede191c7abc1bff01d3fb81f7ed81aa1161040dba18776b8ff8593614b1
+get_node() {
+  case $(uname -m) in arm64) arch=arm64 sum=$node_arm64 ;; *) arch=x64 sum=$node_x64 ;; esac
+  name=node-v$node_version-darwin-$arch
+  cache=$HOME/Library/Caches/jot
+  node_dir=$cache/$name
+  [ -x "$node_dir/bin/node" ] && return
+  mkdir -p "$cache"
+  echo "jot: getting Node.js $node_version from nodejs.org…"
+  curl -fsSL --retry 3 -o "$cache/$name.tar.gz" "https://nodejs.org/dist/v$node_version/$name.tar.gz" || fail 'could not get Node.js'
+  echo "$sum  $cache/$name.tar.gz" | shasum -a 256 -c - > /dev/null 2>&1 || { rm -f "$cache/$name.tar.gz"; fail 'that is not the Node.js jot expects; nothing was made'; }
+  rm -rf "$cache/part"; mkdir "$cache/part"
+  tar -xzf "$cache/$name.tar.gz" -C "$cache/part" "$name/bin/node" "$name/LICENSE"
+  mv "$cache/part/$name" "$node_dir"
+  rm -rf "$cache/part" "$cache/$name.tar.gz"
+}
+pack() {
+  [ -x "$root/node_modules/.bin/vite" ] || fail "run npm install in $root first"
+  get_node
+  echo 'jot: building…'
+  # these take the longest, so all at once
+  parts=$(mktemp -d)
+  (cd "$root" && exec node_modules/.bin/vite build --logLevel error --outDir "$parts/dist" --emptyOutDir) & pages=$!
+  swift -o "$parts/ocr" "$root/bin/ocr.swift" & ocr=$!
+  shell
+  wait $pages || fail 'the pages did not build'
+  wait $ocr || fail 'bin/ocr.swift did not build'
+  in=$c/Resources/jot
+  mkdir -p "$in/bin" "$in/src" "$c/Helpers"
+  cp "$node_dir/bin/node" "$c/Helpers/node"
+  cp "$node_dir/LICENSE" "$in/NODE-LICENSE.txt"
+  mv "$parts/ocr" "$c/Helpers/ocr"
+  mv "$parts/dist" "$in/dist"
+  rm -rf "$parts"
+  cp "$root"/*.mjs "$root/package.json" "$root/LICENSE" "$in/"
+  for f in "$root"/src/*; do case $f in *.test.mjs) ;; *) cp "$f" "$in/src/" ;; esac; done
+  for f in jot app backup phone import.mjs pdf.mjs pick.js; do cp "$root/bin/$f" "$in/bin/"; done
+  cp -R "$root/vim" "$root/fonts" "$in/"
+  # the packages that the programs (not the pages, which are built) use, and what those need
+  "$c/Helpers/node" - "$root" "$in" <<'END'
+const { cpSync, readFileSync } = require('node:fs'), { join } = require('node:path'), [root, to] = process.argv.slice(2);
+const all = new Set(['@codemirror/state', '@codemirror/language', 'mupdf']);
+for (const name of all) {
+  const from = join(root, 'node_modules', name);
+  for (const d of Object.keys(JSON.parse(readFileSync(join(from, 'package.json'), 'utf8')).dependencies || {})) all.add(d);
+  cpSync(from, join(to, 'node_modules', name), { recursive: true, filter: (f) => !/\.(br|map|d\.c?ts)$/.test(f) });
+}
+END
+  if [ "$1" = --mine ]; then
+    [ ! -f "$root/local.json" ] || cp "$root/local.json" "$in/"
+    [ ! -f "$root/data/volumes.json" ] || { mkdir "$in/data"; cp "$root/data/volumes.json" "$in/data/"; }
+  else
+    rm -rf "$in/dist/rcv.txt" "$in/dist/notes" "$in/dist/hymns.json"
+  fi
+  find "$new" -name .DS_Store -delete
+  # does it stand alone? Tried here, outside this folder, with an empty home and no other Node.js
+  for f in "$c/MacOS/jot" "$c/Helpers/node" "$c/Helpers/ocr"; do
+    others=$(otool -L "$f" | sed 1d | awk '{ print $1 }' | grep -vE '^(/usr/lib|/System)/' || true)
+    [ -z "$others" ] || fail "$(basename "$f") needs what other Macs do not have: $(echo "$others" | head -1)"
+  done
+  mkdir "$new/home"
+  for f in desk print pdf-rows import share find-notes links merge trash; do
+    env -i HOME="$new/home" PATH=/usr/bin:/bin TRY="$in/$f.mjs" "$c/Helpers/node" --input-type=module -e "await import(process.env.TRY)" < /dev/null > /dev/null ||
+      fail "$f.mjs does not run by itself"
+  done
+  place "$root/build/jot.app"
+  echo "jot: made $root/build/jot.app ($(du -sh "$root/build/jot.app" | cut -f1 | tr -d ' '))"
+  if [ "$1" = --mine ]; then echo 'jot: it has your Bible text, footnotes and hymns in it: do not share it'; fi
+}
+if [ -n "$packed" ]; then
+  case ${1-} in build|pack) fail 'this is a packed jot; build it from the jot folder' ;; esac
+fi
 if [ "$1" = build ]; then make; echo "jot: built $app"; exit; fi
-if [ ! -x "$bin" ] || [ "$root/app/jot.swift" -nt "$bin" ] || [ "$root/app/Info.plist" -nt "$bin" ]; then
+if [ "$1" = pack ]; then
+  case ${2-} in ''|--mine) pack "${2-}" ;; *) fail 'jot app pack [--mine]' ;; esac
+  exit
+fi
+if [ -z "$packed" ] && { [ ! -x "$bin" ] || [ "$root/app/jot.swift" -nt "$bin" ] || [ "$root/app/Info.plist" -nt "$bin" ]; }; then
   echo "jot: building the app…"
   make
 fi

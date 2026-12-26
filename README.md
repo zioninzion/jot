@@ -85,6 +85,14 @@ On the first launch, choose **Start Tutorial** to practice with simulated notes,
 
 `Cmd-N` opens a new note in its own window, `Cmd-O` the list of notes, `Shift-Cmd-O` the outline, `Cmd-F` finds, and `Cmd-,` has the settings. `jot app NAME`, `jot app ls` and `jot app last` work too. What only Vim has still opens there: the trash, quotes to find later and ideas. Study sessions, speakers, hymns, dates, notes on a word, printing and `:theme` also need Vim or the phone.
 
+### A copy for another Mac
+
+`~/Applications/jot.app` runs the jot in this folder, so it works only here. `bin/jot app pack` makes `build/jot.app`, which has everything inside it, Node.js included (downloaded from nodejs.org the first time, 58 MB), and needs neither this folder nor a terminal. It is for macOS 14 or later, on the same kind of processor as the Mac that made it.
+
+It has no Bible text, footnotes, hymns or volume list, so verses come from the web. `bin/jot app pack --mine` puts yours in, for your own Macs: do not share that one. A packed app does not update itself; make a new one. `jot setup` is not in it.
+
+The app is not signed with an Apple developer account, so macOS blocks a downloaded copy until it is allowed in **System Settings → Privacy & Security**. Two things still need something on the other Mac: version history needs Apple's command line tools (without them there is only the iCloud copy), and PDFs need Chrome, Edge or Brave.
+
 ## Importing outlines
 
 ```sh

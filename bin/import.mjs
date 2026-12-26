@@ -35,7 +35,8 @@ else {
       const dir = mkdtempSync(join(tmpdir(), 'jot-import-'));
       try {
         const pages = pdfPages(bytes, dir);
-        const out = execFileSync('swift', [join(root, 'bin/ocr.swift'), ...pages.map((p) => p.file)], { encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] });
+        const built = join(root, '../../Helpers/ocr'), [cmd, ...args] = existsSync(built) ? [built] : ['swift', join(root, 'bin/ocr.swift')]; // built: in a packed app
+        const out = execFileSync(cmd, [...args, ...pages.map((p) => p.file)], { encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] });
         rows = out.split('\n').filter(Boolean).map((l) => {
           const [n, x, x1, y, h, text] = JSON.parse(l), { width, height } = pages[n];
           return { page: n + 1, width, height, x: x * width, x1: x1 * width, y: y * height, size: 0, tall: h * height, color: '', bold: false, text, spans: [{ text }] };

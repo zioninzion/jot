@@ -7,7 +7,9 @@ import Cocoa
 import WebKit
 
 let info = Bundle.main.infoDictionary ?? [:]
-let root = info["JotRoot"] as? String ?? ""
+// the jot folder; a packed app (bin/app) names none and has jot, and Node.js, inside it
+let root = info["JotRoot"] as? String ?? Bundle.main.bundlePath + "/Contents/Resources/jot"
+let node = info["JotRoot"] == nil ? Bundle.main.bundlePath + "/Contents/Helpers/node" : "node"
 // `jot app ls grace` leaves its words in a file here; files from anywhere else are notes to open
 let inbox = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/jot/open").resolvingSymlinksInPath()
 
@@ -419,7 +421,7 @@ final class Desk {
     // a login shell, for the PATH set there, as with Vim
     let shell = ProcessInfo.processInfo.environment["SHELL"].flatMap { $0.hasSuffix("zsh") || $0.hasSuffix("bash") ? $0 : nil } ?? "/bin/zsh"
     p.executableURL = URL(fileURLWithPath: shell)
-    p.arguments = ["-l", "-i", "-c", "exec node \"$0\"", root + "/desk.mjs"]
+    p.arguments = ["-l", "-i", "-c", "exec \"$1\" \"$0\"", root + "/desk.mjs", node]
     p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
     p.standardInput = to; p.standardOutput = from
     from.fileHandleForReading.readabilityHandler = { h in

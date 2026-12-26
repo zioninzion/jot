@@ -15,6 +15,7 @@
 # jot folder       show the notes folder in Finder
 # jot backup       back up now (it also happens by itself)
 # jot app [NAME]   Vim and the preview in one window, as a Mac app (jot app ls, and so on)
+# jot app pack     make a jot.app that works without this folder, for another Mac
 # jot phone        put jot on your phone, through Tailscale (jot phone off: take it down)
 # jot setup        install jot and add your own library: hymns, Bible text, books (--check: what is there)
 # jot help         show this
@@ -25,6 +26,8 @@ while [ -L "$self" ]; do
   case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
 done
 root=$(cd "$(dirname "$self")/.." && pwd)
+# a packed app (bin/app) has its own Node.js
+if [ -x "$root/../../Helpers/node" ]; then PATH=$(cd "$root/../../Helpers" && pwd):$PATH; export PATH; fi
 notes=${JOT_NOTES:-$HOME/jot-notes}
 mkdir -p "$notes" || exit 1
 list=0
@@ -68,7 +71,9 @@ case ${1-} in
   folder) exec open "$notes" ;;
   backup) "$root/bin/backup" && echo "jot: backed up" ; exit ;;
   import) shift; JOT_NOTES=$notes exec node "$root/bin/import.mjs" "$@" ;;
-  setup) shift; exec node "$root/bin/setup.mjs" "$@" ;;
+  setup)
+    [ -f "$root/bin/setup.mjs" ] || { echo 'jot: a packed app has no setup; use the jot folder' >&2; exit 1; }
+    shift; exec node "$root/bin/setup.mjs" "$@" ;;
   phone) shift; exec "$root/bin/phone" "$@" ;;
   app) shift; exec "$root/bin/app" "$@" ;;
   help|-h|--help) sed -n '2,/^self=/s/^# //p' "$self"; exit ;;

@@ -6,7 +6,25 @@ quotes=${JOT_QUOTES:-$HOME/jot-quotes}
 drive="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
 copy=${JOT_BACKUP-$drive/jot}
 root=$(cd "$(dirname "$0")/.." && pwd)
+# a packed app (bin/app) has its own Node.js
+if [ -x "$root/../../Helpers/node" ]; then PATH=$(cd "$root/../../Helpers" && pwd):$PATH; export PATH; fi
 cd "$notes" || exit 1
+
+# the copy: skipped when it is turned off (JOT_BACKUP=) or there is no iCloud Drive
+mirror() {
+  [ -n "$copy" ] && [ -d "$(dirname "$copy")" ] || exit 0
+  # never mirror an empty folder over a good copy
+  [ -n "$(find . -name '.?*' -prune -o -type f -name '*.md' -print | head -1)" ] || exit 0
+  mkdir -p "$copy/notes" &&
+    rsync -a --delete --exclude .git --exclude .trash --exclude '.versions-*' --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/"
+}
+books() { if [ -d "$quotes" ]; then rsync -a "$quotes/" "$copy/quotes/"; fi; }
+
+# without Apple's command line tools, /usr/bin/git only asks to install them: no history then, but the copy
+if [ "$(command -v git)" = /usr/bin/git ] && ! xcode-select -p > /dev/null 2>&1; then
+  [ "$1" = history ] || { mirror; books; }
+  exit
+fi
 
 # one at a time; a lock left by a crash expires
 lock=.git/jot-backup
@@ -25,12 +43,6 @@ command -v node > /dev/null && node "$root/merge.mjs" notes
 
 [ "$1" = history ] && exit 0
 
-# the copy: skipped when it is turned off (JOT_BACKUP=) or there is no iCloud Drive
-[ -n "$copy" ] || exit 0
-[ -d "$(dirname "$copy")" ] || exit 0
-# never mirror an empty folder over a good copy
-[ -n "$(git ls-files -- '*.md' | head -1)" ] || exit 0
-mkdir -p "$copy/notes" &&
-  rsync -a --delete --exclude .git --exclude .trash --exclude '.versions-*' --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/" &&
+mirror &&
   git bundle create -q "$copy/history.bundle.new" --all && mv -f "$copy/history.bundle.new" "$copy/history.bundle"
-if [ -d "$quotes" ]; then rsync -a "$quotes/" "$copy/quotes/"; fi
+books

@@ -504,9 +504,11 @@ function palette(opts) {
   const prev = h('div', { class: 'pal-prev' });
   const foot = h('div', { class: 'pal-foot', html: opts.foot || '' });
   const box = h('div', { class: 'pal' + (opts.wide ? ' wide' : '') }, input, h('div', { class: 'pal-body' }, list, opts.preview ? prev : null), foot);
-  let sel = 0, rows = [];
+  let sel = 0, rows = [], asked = 0;
   const draw = async () => {
-    rows = await opts.items(input.value);
+    const n = ++asked, got = await opts.items(input.value);
+    if (n !== asked) return; // something more was typed meanwhile
+    rows = got;
     if (sel >= rows.length) sel = Math.max(0, rows.length - 1);
     list.innerHTML = rows.map((r, i) => `<div class="pal-row${i === sel ? ' sel' : ''}" data-i="${i}"><div class="pal-l">${r.label}</div>${r.detail ? `<div class="pal-d">${r.detail}</div>` : ''}</div>`).join('') || `<div class="pal-empty">${opts.empty || 'nothing found'}</div>`;
     const s = list.querySelector('.sel'); s && s.scrollIntoView({ block: 'nearest' });
@@ -540,22 +542,23 @@ const ago = (t) => {
 
 async function notesPalette(initial = '') {
   await saveNow();
-  let notes = (await all('notes')).sort((a, b) => b.updated - a.updated);
+  // the Mac app may have thousands: there the search is done outside (note-index.mjs)
+  let notes = desk.mac ? [] : (await all('notes')).sort((a, b) => b.updated - a.updated);
   let armed = null;
-  const docs = new Map(); // note -> what is searched
+  const docs = new Map(), gone = new Set(); // note -> what is searched; deleted here
   const p = palette({
     placeholder: 'Open note…  (Enter open · Ctrl-N new · Ctrl-D delete)',
     initial,
     empty: 'no notes yet — just start typing',
     foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete',
-    items: (q) => {
-      const found = q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
+    items: async (q) => {
+      const found = desk.mac ? (await desk.notes.find(q)).filter((n) => !gone.has(n.id)).map((item) => ({ item })) : q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
       return found
         .slice(0, 200)
         .map(({ item: n }) => {
           let snip = '';
           if (q.trim()) {
-            const lines = n.text.split('\n'), line = (lines[bestLine(q, lines)] || '').trim(), i = line.toLowerCase().indexOf(q.trim().toLowerCase().split(/\s+/)[0]);
+            const lines = desk.mac ? [] : n.text.split('\n'), line = desk.mac ? n.line : (lines[bestLine(q, lines)] || '').trim(), i = line.toLowerCase().indexOf(q.trim().toLowerCase().split(/\s+/)[0]);
             snip = escHtml(line.slice(Math.max(0, i - 30), Math.max(0, i) + 60));
           }
           return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${ago(n.updated)}${snip ? ' · …' + snip + '…' : ''}`, value: n };
@@ -568,7 +571,7 @@ async function notesPalette(initial = '') {
         if (!n) return;
         if (armed !== n.id) { armed = n.id; return p.redraw(); }
         await del('notes', n.id); await del('kv', 'state:' + n.id);
-        notes = notes.filter((x) => x.id !== n.id);
+        notes = notes.filter((x) => x.id !== n.id); gone.add(n.id);
         if (n.id === cur.id) { cur.deleted = true; newNote(); }
         armed = null; p.redraw(); msg('deleted “' + n.title + '”');
       },
@@ -1226,7 +1229,7 @@ function boot() {
   setupVim();
   let noteTitles = [];
   installCmdline({
-    onOpen: () => all('notes').then((ns) => { noteTitles = ns.sort((a, b) => b.updated - a.updated).map((n) => n.title); }),
+    onOpen: () => (desk.mac ? desk.notes.find('', 1e5) : all('notes')).then((ns) => { noteTitles = ns.sort((a, b) => b.updated - a.updated).map((n) => n.title); }),
     args: {
       font: () => Object.keys(FONTS),
       theme: () => ['system', 'dark', 'black', 'light', 'sepia'],

@@ -104,6 +104,20 @@ const PEOPLE = /^(?:Joshua|Judges|Ruth|Samuel|Ezra|Nehemiah|Esther|Job|Proverbs|
 const SHORT_RE = new RegExp(
   `(?<![\\w:.#])(?:(${names.join('|')}|Psalm)(?:\\s(\\d+)(?![\\d:]))?(?!\\w|:\\d)|(?:chapter|ch\\.)\\s(\\d+)(?![\\d:])(?:\\sof\\s(${names.join('|')}|Psalm)(?!\\w|:\\d))?|vv?\\.\\s?(${V}(?:,\\s?${V})*)|(${CV}(?:;\\s?${CV})*)(?!\\d|:\\d|\\s?[ap]\\.?m\\b))`, 'gi');
 
+// Where SHORT_RE can match: trying all its names at every letter takes most of the time for a long note.
+// (A book in lower case is not a name here, so it needs no try.)
+const START = /(?<![\w:.#])[A-Z\dcv]/g;
+const SHORT_AT = new RegExp(SHORT_RE.source, 'iy');
+function* shortRefs(text) {
+  START.lastIndex = 0;
+  for (let s; (s = START.exec(text));) {
+    SHORT_AT.lastIndex = s.index;
+    const m = SHORT_AT.exec(text), next = m ? SHORT_AT.lastIndex : s.index + 1;
+    if (m) yield m;
+    START.lastIndex = next; // others may have used it meanwhile
+  }
+}
+
 const chapterOf = (r) => Math.floor((verseRanges(r.rest, BOOKS[r.book][2] === 1).at(-1)?.[1] || 0) / 1000);
 
 /** Like findRefs, with the short ones too; ctx = {book, chap} is what came before, and is kept up to date */
@@ -111,7 +125,7 @@ export function* findAllRefs(text, ctx) {
   const full = [...findRefs(text)];
   let at = 0;
   const between = function* (from, to) {
-    for (const m of text.slice(from, to).matchAll(SHORT_RE)) {
+    for (const m of shortRefs(text.slice(from, to))) {
       const [all, name, chap, chapter, of1, vv, cv] = m, start = from + m.index;
       if (name) {
         const book = alias.get(norm(name)), of = /(?:book|Gospel|Epistle|prophecy) of\s$/i.test(text.slice(0, start));

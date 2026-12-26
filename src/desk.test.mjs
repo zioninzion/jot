@@ -41,6 +41,8 @@ test('a note is written, read and listed as a file', () => desk(async ({ page, r
   assert.equal(read('campus/romans.md'), '# Grace\nI. Faith\n');
   assert.equal((await a.get('campus/romans.md')).text, '# Grace\nI. Faith');
   assert.deepEqual((await a.all()).map((n) => n.id), ['campus/romans.md']);
+  assert.deepEqual((await a.find('faith')).map((n) => [n.id, n.title, n.line, n.text]), [['campus/romans.md', 'romans', 'I. Faith', undefined]]);
+  assert.deepEqual((await a.find('')).map((n) => n.id), ['campus/romans.md']);
   assert.equal(await a.get('none.md'), undefined);
 }));
 

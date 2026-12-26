@@ -13,9 +13,9 @@ import { forget, keep as keepCopy, recover } from './rescue.js';
 import * as ed from './edit.js';
 import { counter, typedIn } from './typing.js';
 import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
-import { verseQuery, findVerse } from '../verse-search.mjs';
+import { verseQuery, refsOf, refLines } from '../verse-search.mjs';
 import { bestLine, byTitle, parse, prepare, rank, score } from './rank.js';
-import { noteDoc } from '../note-search.mjs';
+import { noteDoc, where } from '../note-search.mjs';
 
 const $ = (s) => document.querySelector(s);
 const say = (text) => { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { t.hidden = true; }, 3200); };
@@ -81,14 +81,15 @@ const typing = counter((run) => { typed.push(run); keepTyped(); syncSoon(); }, (
 
 /* ── syncing ── */
 let flying = new Set(); // keys of the ops being sent
+let mark = ''; // the server's word for the notes as they are here, once they are all the same
 let busy = false, again = false, soon, reached = 0, failed = false;
 function status() {
   const waiting = [...notes.values()].filter((n) => n.dirty).length + ideas.length + ops.length, el = $('#sync');
   el.classList.toggle('off', failed);
-  el.classList.toggle('working', busy || waiting > 0);
-  $('#writeStatus').textContent = failed ? 'Offline' : busy ? 'Syncing…' : waiting ? 'Waiting' : reached ? 'Synced' : '';
+  el.classList.toggle('working', busy || again || waiting > 0);
+  $('#writeStatus').textContent = failed ? 'Offline' : busy || again ? 'Syncing…' : waiting ? 'Waiting' : reached ? 'Synced' : '';
   $('#where').classList.toggle('offline', failed);
-  el.textContent = failed ? `Offline${waiting ? ` · ${waiting} waiting` : ''}` : busy || waiting ? 'Syncing…' : reached ? 'Synced' : '';
+  el.textContent = failed ? `Offline${waiting ? ` · ${waiting} waiting` : ''}` : busy || again || waiting ? 'Syncing…' : reached ? 'Synced' : '';
 }
 function syncSoon(ms = 1200) { clearTimeout(soon); soon = setTimeout(sync, ms); status(); }
 
@@ -98,15 +99,18 @@ async function sync() {
   try {
     const have = {}, changes = [], sent = new Map(), sentIdeas = [...ideas], sentOps = [...ops], sentTyped = [...typed];
     flying = new Set(sentOps.map((o) => o.key));
-    for (const n of notes.values()) {
+    const short = mark && !ops.length && ![...notes.values()].some((n) => n.dirty || !n.base) ? mark : '';
+    if (!short) for (const n of notes.values()) {
       if (n.base) have[n.path] = n.base;
       if (n.dirty) { changes.push({ path: n.path, base: n.base, was: n.was, text: n.text }); sent.set(n.path, n.text); }
     }
-    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, changes, ideas: sentIdeas, typed: sentTyped, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
+    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, mark: short, changes, ideas: sentIdeas, typed: sentTyped, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
     const answer = await r.json();
     if (answer.typed && sentTyped.length) { typed = typed.filter((t) => !sentTyped.includes(t)); keepTyped(); }
     apply(answer, sent);
+    mark = answer.mark && !ops.length && ![...notes.values()].some((n) => n.dirty) ? answer.mark : '';
+    if (answer.more || answer.list) { again = true; if (answer.more) say(`Getting your notes: ${notes.size} of ${Object.keys(answer.times).length}`); }
     openSent(answer.open);
     failed = false; reached = Date.now();
   } catch (e) {
@@ -174,7 +178,7 @@ function apply(r, sent) {
   for (const { path, rev, text } of stale ? [] : r.notes) {
     const n = notes.get(path);
     if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; n.was = undefined; save('notes', { ...n }); } continue; } // settled at the next sync
-    const now = { path, text, base: rev, dirty: false };
+    const now = { path, text, base: rev, dirty: false, time: r.times[path] };
     notes.set(path, now); save('notes', { ...now });
     redraw = true;
   }
@@ -297,49 +301,85 @@ document.querySelector('.back').onclick = () => { if (history.state?.open) histo
 function drawList() { drawRows(); drawChosen(); }
 /** After a sync: not under a finger that is swiping or choosing */
 function drawSoon() { if (touching) setTimeout(drawSoon, 300); else if (!$('#home').hidden) drawList(); }
-const searched = new Map(); // path -> {text, doc: what is searched}
+const known = new Map(); // path -> {text, and what was worked out from it: head, doc, refs}
+/** Kept for each note, as going through all of them each time the list is drawn takes long when there are many */
+function about(n, what) {
+  let k = known.get(n.path);
+  if (k?.text !== n.text) known.set(n.path, k = { text: n.text });
+  return (k[what] ||= {
+    head: () => {
+      const t = ed.titleOf(n.path, n.text);
+      return { ...t, line: n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== t.title && !/^speakers?:/i.test(l)) };
+    },
+    doc: () => noteDoc(n.path, n.text),
+    refs: () => refsOf(n.text),
+  }[what]());
+}
+/** Before a search is typed, a little at a time, so that its first letters do not wait for all notes */
+let readying = false;
+function ready() {
+  if (readying) return;
+  readying = true;
+  const all = [...notes.values()];
+  (function some() {
+    const until = Date.now() + 12;
+    while (all.length && Date.now() < until) { const n = all.pop(); if (notes.get(n.path) === n) { about(n, 'doc'); about(n, 'refs'); } }
+    if (all.length && !document.hidden) setTimeout(some, 4); else readying = false;
+  })();
+}
+$('#find').addEventListener('focus', ready);
+const MOST = 150; // rows drawn at first
+let most = MOST, drawnFor = '';
 function drawRows() {
-  const q = $('#find').value.trim(), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
+  const { words: q, here } = where($('#find').value.trim()), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
+  const view = JSON.stringify([q, folder, loose, collection]);
+  if (view !== drawnFor) { drawnFor = view; most = MOST; }
   drawFolders();
   if (folder === null) return drawBin();
   if (collection === 'Questions') return questions(q);
-  const rows = [];
+  let rows = [];
   const time = n => collection === 'Recent' ? look.recent[n.path] : n.time;
   const byName = folder && look.byName.includes(folder);
   for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
-    if (folder && !inDir(n.path, folder) || loose && dirOf(n.path)) continue;
-    let hit = '', good = 0;
-    if (verse) { const at = findVerse(n.text, verse); if (!at.length) continue; hit = n.text.split('\n')[at[0] - 1].trim(); }
+    if (folder && !inDir(n.path, folder) || loose && dirOf(n.path) || !here(n.path)) continue;
+    let good = 0, at = 0;
+    if (verse) { at = refLines(about(n, 'refs'), verse)[0]; if (!at) continue; }
     else if (q) {
-      if (searched.get(n.path)?.text !== n.text) searched.set(n.path, { text: n.text, doc: noteDoc(n.path, n.text) });
-      if (!(good = score(want, searched.get(n.path).doc, true))) continue;
-      const lines = n.text.split('\n');
-      if (!byTitle(good)) hit = lines[bestLine(q, lines)]?.trim() || '';
+      if (!(good = score(want, about(n, 'doc'), true))) continue;
     }
-    const { title, who } = ed.titleOf(n.path, n.text);
-    const subtitle = hit || n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== title && !/^speakers?:/i.test(l));
+    rows.push({ n, good, at });
+  }
+  rows.sort((a, b) => b.good - a.good); // found by words: the best first; else as they are
+  const found = rows.length;
+  rows = rows.slice(0, most).map(({ n, good, at }) => {
+    let hit = '';
+    if (at || good && !byTitle(good)) { const lines = n.text.split('\n'); hit = lines[at ? at - 1 : bestLine(q, lines)]?.trim() || ''; }
+    const { title, who, line } = about(n, 'head'), subtitle = hit || line;
     const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
     const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
     const pinned = look.pins.includes(n.path);
-    rows.push({ good, html: `<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
+    return { html: `<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
       <div class="doc-symbol${pinned ? ' pinned' : ''}">${icon(pinned ? 'pin' : isStudy(n.path) ? 'book' : 'note')}</div>
       <div class="excerpt"><b>${escHtml(title)}</b>${subtitle ? `<i>${escHtml(subtitle.slice(0,240))}</i>` : ''}<span>${escHtml(details)}</span>${n.dirty ? ' <em>waiting</em>' : ''}</div>
-      ${icon('chevron')}</div>` });
-  }
-  rows.sort((a, b) => b.good - a.good); // found by words: the best first; else as they are
+      ${icon('chevron')}</div>` };
+  });
+  if (found > rows.length) rows.push({ html: `<div class="none"><button type="button" data-more>Show more (${found - rows.length})</button></div>` });
   if (collection && !rows.length && !q) {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
   $('#list').innerHTML = (q || collection || loose ? '' : tree()) + (rows.map((r) => r.html).join('') || `<div class="none">${q ? 'No note has that.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
 }
-$('#find').oninput = drawList;
+// with many notes, once the typing pauses: each search goes through all of them
+let finding;
+$('#find').oninput = () => { clearTimeout(finding); if (notes.size > 500) finding = setTimeout(drawList, 180); else drawList(); };
 $('#list').onclick = (e) => {
   const fold = e.target.closest('[data-fold]')?.dataset.fold, dir = e.target.closest('[data-dir]')?.dataset.dir;
   if (fold) { look.shut = look.shut.includes(fold) ? look.shut.filter((x) => x !== fold) : [...look.shut, fold]; prefs(); return drawList(); }
   if (dir) return enter(dir);
   if (e.target.closest('[data-loose]')) return enter('', true);
+  if (e.target.closest('[data-more]')) { most += MOST; return drawList(); }
   const r = e.target.closest('.row'); if (r && choosing) pickRow(r); else if (r?.dataset.bin) binSheet(r.dataset.bin); else if (r) {
   go(r.dataset.path);
   if (r.dataset.question) ask({ block: +r.dataset.question });
@@ -527,6 +567,8 @@ function enter(d, none = false) { doneChoosing(); folder = d; loose = none; draw
 /** The folders in the open one, and in those: indented, with a line down from each to what it holds */
 function tree() {
   const all = folders(), base = folder ? folder.split('/').length : 0, paths = [...notes.keys()];
+  // the first time there are many folders they start closed, so that the notes below them are not far away
+  if (!look.folded && all.length > 40) { look.folded = true; look.shut = all.filter((d) => all.some((x) => dirOf(x) === d)); prefs(); }
   const rows = all.filter((d) => (!folder || inDir(d, folder) && d !== folder) && !look.shut.some((x) => x !== d && x !== folder && inDir(d, x) && !inDir(folder, x)));
   // a folder, then what is in it
   const key = (d) => d.split('/'), order = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i].localeCompare(y[i], undefined, { numeric: true }) || (x[i] < y[i] ? -1 : 1); return x.length - y.length; };
@@ -1322,8 +1364,8 @@ function verseMenu(text, line) {
     [look.marks.includes(text) ? 'Remove highlight' : 'Highlight reference', () => markVerse(text)],
     ['Find related notes', () => {
       const rows = [...notes.values()].flatMap(n => {
-        const hit = findVerse(n.text, ref)[0];
-        return hit ? [[ed.titleOf(n.path, n.text).title, () => { if (n.path !== open) go(n.path); jumpTo(hit); }]] : [];
+        const hit = refLines(about(n, 'refs'), ref)[0];
+        return hit ? [[about(n, 'head').title, () => { if (n.path !== open) go(n.path); jumpTo(hit); }]] : [];
       });
       menu(rows.length + ' related notes', rows);
     }],

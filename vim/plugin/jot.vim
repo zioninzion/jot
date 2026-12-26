@@ -1455,7 +1455,11 @@ endfunction
 function! s:AllFinds() abort
   let l:out = []
   let l:dir = s:NotesDir()
-  for l:path in globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
+  let l:found = v:null
+  if executable('node')
+    silent! let l:found = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, '--finds'], 'shellescape(v:val)')) . ' 2>/dev/null'))
+  endif
+  for l:path in type(l:found) == v:t_dict ? l:found.notes : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
     let l:lines = readfile(l:path)
     for l:n in range(len(l:lines))
       if l:lines[l:n] =~? s:find_line
@@ -1740,6 +1744,7 @@ function! s:Title(path, lines) abort
   return l:study . (l:title ==# '' ? '(no title)' : l:title) . (l:speaker ==# '' ? '' : ' · ' . l:speaker)
 endfunction
 
+let s:most_notes = 400
 function! s:Notes(words) abort
   if !empty(s:pick)
     return
@@ -1750,29 +1755,38 @@ function! s:Notes(words) abort
   " a verse or a chapter ("eph 4:4", "eph 4") finds the notes that mention it in any form;
   " words find the best notes first (src/rank.js). Without node: the notes with the words, newest first
   let l:found = v:null
-  if !empty(l:want) && executable('node')
+  if executable('node')
     silent! let l:found = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, a:words], 'shellescape(v:val)')) . ' 2>/dev/null'))
   endif
   let l:ranked = type(l:found) == v:t_dict
+  " with thousands of notes only the first are listed; a search goes through all
+  let l:count = l:ranked ? len(l:found.notes) : 0
+  if l:count > s:most_notes
+    call remove(l:found.notes, s:most_notes, -1)
+  endif
   let l:verse = l:ranked && l:found.verse
   let l:hits = {}
   let l:place = {}
-  for [l:path, l:at] in l:ranked ? l:found.notes : []
+  let l:titles = {}
+  for [l:path, l:at, l:titles[l:path]] in l:ranked ? l:found.notes : []
     let l:place[l:path] = len(l:place)
     let l:hits[l:path] = l:at
   endfor
   let l:items = []
   for l:path in l:ranked ? map(copy(l:found.notes), 'v:val[0]') : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
-    let l:lines = readfile(l:path)
-    let l:text = tolower(join([l:path[len(l:dir):]] + l:lines, "\n"))
-    if !l:ranked && !empty(filter(copy(l:want), 'stridx(l:text, v:val) < 0'))
-      continue
+    " a long note: only what the list shows of it
+    let l:lines = l:ranked ? readfile(l:path, '', max([201] + l:hits[l:path])) : readfile(l:path)
+    if !l:ranked && !empty(l:want)
+      let l:text = tolower(join([l:path[len(l:dir):]] + l:lines, "\n"))
+      if !empty(filter(copy(l:want), 'stridx(l:text, v:val) < 0'))
+        continue
+      endif
     endif
     let l:folder = fnamemodify(l:path[len(l:dir) + 1:], ':h')
     call add(l:items, {'on': 0, 'note': 0, 'path': l:path, 'time': getftime(l:path), 'out': [],
           \ 'label': strftime('%b %e %l:%M %p  ', getftime(l:path)) . (l:folder ==# '.' ? '' : l:folder . '/ '),
           \ 'line': get(get(l:hits, l:path, []), 0, 0),
-          \ 'text': [s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
+          \ 'text': [l:ranked ? l:titles[l:path] : s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
   endfor
   if empty(l:items)
     call s:Warn(a:words ==# '' ? 'no notes in ' . l:dir : 'no note has "' . a:words . '"')
@@ -1781,9 +1795,9 @@ function! s:Notes(words) abort
     endif
     return
   endif
-  call sort(l:items, l:ranked && !l:verse ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
+  call sort(l:items, l:ranked && !l:verse && !empty(l:want) ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
   let s:origin = [bufnr('%'), line('.'), getline('.')]
-  let l:title = (a:words ==# '' ? '' : '"' . a:words . '" · ')
+  let l:title = (a:words ==# '' ? '' : '"' . a:words . '" · ') . (l:count > s:most_notes ? s:most_notes . ' of ' . l:count . ' · ' : '')
         \ . 'Enter open · / find · n new · r rename · m move · h history · d delete · Space tick · t trash'
   call s:ShowPicker(l:items, 0, l:title, '')
   if !empty(s:pick)

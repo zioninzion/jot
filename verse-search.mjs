@@ -1,15 +1,18 @@
-// Which lines of a note mention a verse or a chapter; used by find-notes.mjs and the phone.
+// Which lines of a note mention a verse or a chapter; used by note-index.mjs and the phone.
 import { findRefs, noteRefs, parseQuery, rangesOf } from './src/bible.js';
 
-export function findVerse(text, want) {
+/** Every reference of a note, as numbers that are quick to keep and to look through: [line, book, from, to, ...] */
+export const refsOf = (text) => noteRefs(text.split('\n')).flatMap((l, i) => l.flatMap((r) => rangesOf(r).flatMap(([a, b]) => [i + 1, r.book, a, b])));
+
+/** The lines of those that mention the verses */
+export function refLines(refs, want) {
   const ranges = rangesOf(want), out = [];
-  noteRefs(text.split('\n')).forEach((refs, i) => {
-    for (const r of refs) {
-      if (r.book === want.book && rangesOf(r).some(([a, b]) => ranges.some(([c, d]) => a <= d && c <= b))) { out.push(i + 1); break; }
-    }
-  });
+  for (let i = 0; i < refs.length; i += 4) {
+    if (refs[i + 1] === want.book && out.at(-1) !== refs[i] && ranges.some(([c, d]) => refs[i + 2] <= d && c <= refs[i + 3])) out.push(refs[i]);
+  }
   return out;
 }
+export const findVerse = (text, want) => refLines(refsOf(text), want);
 
 /** The whole query must be a reference; "eph 4" is the whole chapter */
 export function verseQuery(q) {

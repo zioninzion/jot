@@ -24,6 +24,7 @@ export function keeper(ask) {
   return {
     idle: () => last,
     all: async () => (await ask('all')).map(note),
+    find: async (q, most) => (await ask('find', { q, most })).map(({ path, ...n }) => ({ id: path, ...n })),
     count: () => ask('count'),
     get: (id) => inTurn(async () => {
       const n = await ask('get', { path: id });

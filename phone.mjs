@@ -7,6 +7,7 @@ import { library } from './library.mjs';
 import { pdf } from './share.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,7 +174,8 @@ async function quoteStamp() {
   return hash(JSON.stringify(await Promise.all(files.map(async f => [f, (await stat(join(quoteDir, f))).mtimeMs]))));
 }
 
-async function sync({ have = {}, changes = [], ideas = [], ops = [], typed = [] }) {
+const SEND = 3e6; // characters of notes in one answer; the phone gives up on one that takes too long
+async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], typed = [] }) {
   const results = [], doneIdeas = [], doneOps = [];
   for (const o of ops) {
     if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
@@ -185,10 +187,19 @@ async function sync({ have = {}, changes = [], ideas = [], ops = [], typed = [] 
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
   const counted = await typing.record(typed, 'phone').then(() => true, (e) => { console.error(e); return false; });
   const all = await allNotes(), notes = [];
+  // what the notes are now, in a few letters: when the phone has just that, neither has to list them all
+  const is = createHash('sha1').update(JSON.stringify([...all].map(([p, n]) => [p, n.rev, n.mtime]).sort((a, b) => (a[0] < b[0] ? -1 : 1)))).digest('hex');
+  const same = !!mark && mark === is;
   for (const r of results) if (r.rev) have[r.path] = r.copy || r.sent ? null : r.rev;
-  for (const [path, n] of all) if (have[path] !== n.rev) notes.push({ path, rev: n.rev, text: n.text });
+  let size = 0, more = false;
+  if (!mark) for (const [path, n] of [...all].sort((a, b) => b[1].mtime - a[1].mtime)) {
+    if (have[path] === n.rev) continue;
+    if (notes.length && size + n.text.length > SEND) { more = true; break; }
+    size += n.text.length;
+    notes.push({ path, rev: n.rev, text: n.text });
+  }
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
-  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, gone: Object.keys(have).filter((p) => !all.has(p)), times: Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
+  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, more, mark: more || mark && !same ? '' : is, list: !!mark && !same, gone: Object.keys(have).filter((p) => !all.has(p)), times: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
 }
 
 /* the app's own files */

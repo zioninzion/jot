@@ -174,6 +174,8 @@ A study note before the first point; @ End puts one after the last.
 
 To search the local Bible by its words, try `:Verse in the beginning God created`. Search ignores case and punctuation and shows up to 100 matches. Press Enter to insert the highlighted verse or Space to select several before pressing Enter.
 
+**Only some folders.** In a search for notes, `in:classes grace` looks only in folders whose name has a word beginning with `classes`, and `-in:classes grace` in all the others. A dash stands for a space: `in:term-1`. It works in Vim, in the Mac app and on the phone. With thousands of notes, the list in Vim shows the first 400 and the phone the first 150 with **Show more**; a search always goes through all of them.
+
 **What a search shows first.** Notes, verses, hymns and quotes are all ordered the same way, here, on the web and on the phone:
 
 1. the title: exactly what you typed, then a title that begins with it, has it in one piece, or has all the words
@@ -281,6 +283,7 @@ vim/            Vim plugin (:JotPreview)
 library.mjs     quote search for the Vim picker
 hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
+note-index.mjs  what was read from each note, kept in ~/Library/Caches/jot so that a search is quick
 find-notes.mjs  notes that mention a verse or have the words (note-search.mjs: what is searched in one)
 src/rank.js     the order of what every search finds
 app/            the Mac app (bin/app builds and opens it; term.html, src/term.js: its terminal half; test.swift: scripted runs)

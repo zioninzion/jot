@@ -20,7 +20,15 @@ export function parse(q) {
 }
 
 /** Keep the result for something that is searched again and again */
-export const prepare = (titles, body) => ({ titles: [titles].flat().filter(Boolean).map((t) => ` ${plain(t)} `), body: ` ${plain(body)} `, raw: () => [titles, body].flat().join('\n').toLowerCase(), text: body });
+export function prepare(titles, body) {
+  let lines;
+  return {
+    titles: [titles].flat().filter(Boolean).map((t) => ` ${plain(t)} `), body: ` ${plain(body)} `,
+    raw: () => [titles, body].flat().join('\n').toLowerCase(), lines: () => (lines ||= body.split('\n').map(plain)),
+  };
+}
+/** The same again from its titles and lines, kept by note-index.mjs; raw() gives the text itself */
+export const prepared = (titles, lines, raw) => ({ titles, body: ` ${lines.replace(/\n+/g, ' ').trim()} `, raw: () => raw().toLowerCase(), lines: () => lines.split('\n') });
 
 /** How many times a word begins with w, or is w */
 function count(text, w, whole) {
@@ -35,9 +43,18 @@ const has = (text, words, whole = false) => words.every(([w, n]) => (n > 1 ? cou
 export function score(q, doc, inside = false) {
   const { phrase, words } = q, { titles, body } = doc;
   const found = words.length && words.every(([w]) => body.includes(` ${w}`) || titles.some((t) => t.includes(` ${w}`)));
-  if (!found) return inside && q.raw.length && q.raw.every((w) => doc.raw().includes(w)) ? 1e6 : 0;
+  if (!found) {
+    // plain first: most texts do not have it, and need not be gone through as they were written
+    const may = (w) => { const p = plain(w); return !p || body.includes(p) || titles.some((t) => t.includes(p)); };
+    return inside && q.raw.length && q.raw.every(may) && q.raw.every((w) => doc.raw().includes(w)) ? 1e6 : 0;
+  }
   // the title is often the first line too: a word in both is not there twice
-  const times = (w, only) => Math.max(...[body, ...titles].map((t) => count(t, w, only)));
+  const counted = new Map(); // a long text is gone through once for each word, not each time it is asked
+  const times = (w, only = false) => {
+    const key = w + (only ? ' ' : '');
+    if (!counted.has(key)) counted.set(key, Math.max(...[body, ...titles].map((t) => count(t, w, only))));
+    return counted.get(key);
+  };
   const whole = ` ${phrase} `, start = ` ${phrase}`;
   const title = (t) => (t === whole ? 9.5 : t.startsWith(start) ? 8 + t.startsWith(whole) / 2 : t.includes(start) ? 7 + t.includes(whole) / 2 : has(t, words) ? 6 + has(t, words, true) / 2 : 0);
   let tier = Math.max(0, ...titles.map(title));
@@ -45,7 +62,7 @@ export function score(q, doc, inside = false) {
     if (body.includes(start)) tier = 5 + body.includes(whole) / 2;
     else {
       const enough = words.every(([w, n]) => times(w) >= n);
-      tier = enough && words.length + words[0][1] > 2 && doc.text.split('\n').some((l) => has(` ${plain(l)} `, words)) ? 4 : enough ? 3 : 2;
+      tier = enough && words.length + words[0][1] > 2 && doc.lines().some((l) => has(` ${l} `, words)) ? 4 : enough ? 3 : 2;
       tier += words.every(([w, n]) => times(w, true) >= (enough ? n : 1)) / 2;
     }
   }
@@ -64,15 +81,15 @@ export function rank(items, query, docOf, inside = false) {
   return out.sort((a, b) => b.score - a.score);
 }
 
-/** The line that shows best why a text was found: its index, or -1 */
-export function bestLine(query, lines) {
+/** The line that shows best why a text was found: its index, or -1. known: its lines as plain() has them */
+export function bestLine(query, lines, known) {
   const q = parse(query);
   let best = -1, top = 0;
   lines.forEach((l, i) => {
-    const t = ` ${plain(l)} `, low = l.toLowerCase();
+    const t = ` ${known ? known[i] : plain(l)} `;
     let s = q.words.reduce((n, [w, want]) => n + Math.min(want, count(t, w)) * 4 + t.includes(` ${w} `), 0);
     if (s && t.includes(` ${q.phrase}`)) s += 1000;
-    if (!s && q.raw.some((w) => low.includes(w))) s = .5;
+    if (!s && !top && q.raw.some((w) => l.toLowerCase().includes(w))) s = .5;
     if (s > top) { top = s; best = i; }
   });
   return best;

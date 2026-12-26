@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bestLine, plain, prepare, rank } from './rank.js';
@@ -69,4 +69,31 @@ test('notes in Vim: best first with the line, equal ones newest first; a verse f
     assert.deepEqual(find('grace'), [false, ['Grace.md'], ['new.md', 1], ['old.md', 2]]);
     assert.deepEqual(find('eph 4'), [true, ['none.md', 1]]);
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('the notes index: only changed notes are read again; in:FOLDER; Find: lines', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jot-index-')), cache = mkdtempSync(join(tmpdir(), 'jot-cache-'));
+  const run = (q) => JSON.parse(execFileSync('node', [new URL('../find-notes.mjs', import.meta.url).pathname, dir, q], { env: { ...process.env, JOT_CACHE: cache } }));
+  const names = (q) => run(q).notes.map(([p]) => p.slice(dir.length + 1)).join(' ');
+  try {
+    mkdirSync(join(dir, 'Classes/Term 1'), { recursive: true });
+    const put = (name, text, at) => { writeFileSync(join(dir, name), text); utimesSync(join(dir, name), at, at); };
+    put('Classes/Term 1/a.md', 'Speaker: RK\nthe grace of God, Eph. 4:4\n' + 'more words here\n'.repeat(1e5), 1e9); // long enough to be kept
+    put('b.md', 'grace\nFind: some grace', 1e9 + 5);
+    assert.equal(names('grace'), 'b.md Classes/Term 1/a.md');
+    assert.ok(readdirSync(cache).some((f) => f.endsWith('-words.json')));
+    assert.deepEqual(run('eph 4').notes, [[join(dir, 'Classes/Term 1/a.md'), [2], 'a · RK']]);
+    assert.equal(names(''), 'b.md Classes/Term 1/a.md');
+    assert.equal(names('in:term-1 grace'), 'Classes/Term 1/a.md');
+    assert.equal(names('-in:classes grace'), 'b.md');
+    assert.equal(names('in:classes'), 'Classes/Term 1/a.md');
+    assert.deepEqual(run('--finds').notes, [join(dir, 'b.md')]);
+    // changed, new and deleted since the index was kept
+    put('Classes/Term 1/a.md', 'nothing', 1e9 + 9); put('c.md', 'Grace', 1e9 + 1); rmSync(join(dir, 'b.md'));
+    assert.equal(names('grace'), 'c.md');
+    assert.equal(names('eph 4'), '');
+    // an index that is broken is made again
+    for (const f of readdirSync(cache)) writeFileSync(join(cache, f), '{');
+    assert.equal(names('grace'), 'c.md');
+  } finally { rmSync(dir, { recursive: true }); rmSync(cache, { recursive: true }); }
 });

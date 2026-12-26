@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { setLoader } from '../src/bible.js';
 import { html, pdf } from '../share.mjs';
+import { locked } from '../src/lock.js';
 
 const fail = (t) => { console.error('jot: ' + t); process.exit(1); };
 const web = process.argv[2] === '--html', kind = web ? 'html' : 'pdf';
@@ -31,7 +32,10 @@ setLoader(async (p) => {
 });
 if (!web) console.log(`jot: making the PDF${files.length > 1 ? ` of ${files.length} notes` : ''}…`);
 try {
-  const list = files.map((f) => ({ lines: readFileSync(f, 'utf8').trimEnd().split('\n'), title: basename(f, '.md') }));
+  const all = files.map((f) => ({ text: readFileSync(f, 'utf8').trimEnd(), title: basename(f, '.md') })), open = all.filter((n) => !locked(n.text));
+  if (!open.length) fail(`${files.length > 1 ? 'these notes are' : 'this note is'} locked; open it in jot and share it from there (gy)`);
+  if (open.length < all.length) console.log(`jot: left out, locked: ${all.filter((n) => !open.includes(n)).map((n) => n.title).join(', ')}`);
+  const list = open.map(({ text, title }) => ({ lines: text.split('\n'), title }));
   const name = basename(path).replace(/\.md$/, '');
   const r = web ? await html(list, name) : await pdf(list, name, { verses: flags.includes('--verses'), notes: !flags.includes('--outline') });
   console.log('jot: ' + r.said);

@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm, access, mkdir } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
-import { FIND } from './src/render.js';
+import { PRIVATE } from './src/render.js';
 import { page, plain, webPage } from './src/formatted.js';
 export { page, plain, webPage };
 import { printPage } from './print.mjs';
@@ -22,7 +22,7 @@ export async function share(kind, lines) {
   const dir = await mkdtemp(join(tmpdir(), 'jot-'));
   const at = (f) => join(dir, f);
   try {
-    lines = lines.filter((l) => !FIND.test(l)); // quotes still to be found
+    lines = lines.filter((l) => !PRIVATE.test(l)); // quotes still to be found
     await writeFile(at('n.html'), page(lines));
     await writeFile(at('n.txt'), plain(lines));
     await run('/usr/bin/textutil', ['-convert', 'rtf', '-output', at('n.rtf'), at('n.html')]);

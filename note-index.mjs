@@ -1,5 +1,5 @@
 // What a search needs of every note, kept between searches, so that only notes that changed are read again.
-//   notes(dir, 'about')  {title: with the speaker, refs: [line, book, from, to, ...], finds: has it a Find: line}
+//   notes(dir, 'about')  {title: with the speaker, refs: [line, book, from, to, ...], finds: has it a Find: line, hidden}
 //   notes(dir, 'words')  what rank.js searches (prepare), with its lines
 // It is kept outside the notes folder ($JOT_CACHE), which is synced and backed up; deleting it only costs
 // the time to make it again.
@@ -9,6 +9,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { titleOf } from './src/edit.js';
+import { hidden, shown } from './src/lock.js';
 import { bestLine, byTitle, prepared, rank } from './src/rank.js';
 import { noteDoc, where } from './note-search.mjs';
 import { refLines, refsOf, verseQuery } from './verse-search.mjs';
@@ -22,19 +23,19 @@ const KINDS = {
   about: {
     make: (path, text) => {
       const { title, who } = titleOf(path, text);
-      return [title + (who ? ` · ${who}` : ''), refsOf(text), text.split('\n').some((l) => FIND.test(l)) ? 1 : 0];
+      return [title + (who ? ` · ${who}` : ''), refsOf(shown(text)), text.split('\n').some((l) => FIND.test(l)) ? 1 : 0, hidden(text) ? 1 : 0];
     },
-    open: ([title, refs, finds]) => ({ title, refs, finds: !!finds }),
+    open: ([title, refs, finds, hidden]) => ({ title, refs, finds: !!finds, hidden: !!hidden }),
   },
   words: {
     make: (path, text) => { const d = noteDoc(path, text); return [d.titles, d.lines().join('\n')]; },
-    open: ([titles, lines], n) => prepared(titles, lines, () => `${n.path.replace(/(\.study)?\.md$/, '')}\n${readFileSync(n.file, 'utf8')}`),
+    open: ([titles, lines], n) => prepared(titles, lines, () => `${n.path.replace(/(\.study)?\.md$/, '')}\n${shown(readFileSync(n.file, 'utf8'))}`),
   },
 };
 
 // made by other code than this: made again
 let code;
-const version = () => (code ||= Promise.all(['note-index.mjs', 'note-search.mjs', 'verse-search.mjs', 'src/bible.js', 'src/edit.js', 'src/rank.js'].map((f) => readFile(new URL(f, import.meta.url))))
+const version = () => (code ||= Promise.all(['note-index.mjs', 'note-search.mjs', 'verse-search.mjs', 'src/bible.js', 'src/edit.js', 'src/lock.js', 'src/rank.js'].map((f) => readFile(new URL(f, import.meta.url))))
   .then((all) => all.reduce((h, b) => h.update(b), createHash('sha1')).digest('hex')));
 
 const kept = new Map(); // what this program has read already: file of the index -> {notes, unsaved}
@@ -77,11 +78,17 @@ export async function notes(dir, kind) {
     .map(({ stamp, ...n }) => ({ ...n, ...open(now.get(n.path)[1], n) }));
 }
 
+/** Without the hidden notes, or only those. A study note is hidden with its message */
+export function visible(all, only = false) {
+  const gone = new Set(all.filter((n) => n.hidden).map((n) => n.path));
+  return all.filter((n) => (gone.has(n.path) || gone.has(n.path.replace(/\.study\.md$/, '.md'))) === only);
+}
+
 /** What is asked for: a verse, words or nothing, with in:FOLDER. {verse: is it one, found: [{path, file, time, title,
  *  lines: [the numbers of those that show why]}]}, words best first, else newest first */
 export async function find(dir, q) {
-  const { words, here } = where(q), want = /\d/.test(words) ? verseQuery(words) : null;
-  const about = (await notes(dir, 'about')).filter((n) => here(n.path));
+  const { words, here, hidden: only } = where(q), want = /\d/.test(words) ? verseQuery(words) : null;
+  const about = visible(await notes(dir, 'about'), only).filter((n) => here(n.path));
   const out = ({ path, file, time, title }, lines) => ({ path, file, time, title, lines });
   if (want) return { verse: true, found: about.map((n) => out(n, refLines(n.refs, want))).filter((n) => n.lines.length) };
   if (!words) return { verse: false, found: about.map((n) => out(n, [])) };

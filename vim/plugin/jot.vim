@@ -213,11 +213,15 @@ endfunction
 
 function! s:OnDisk() abort
   let l:file = expand('%:p')
-  let b:jot_text = filereadable(l:file) ? join(readfile(l:file, 'b'), "\n") : ''
+  let l:lines = filereadable(l:file) ? readfile(l:file, 'b') : []
+  let b:jot_text = join(l:lines, "\n")
   let b:jot_disk = filereadable(l:file) ? sha256(b:jot_text) : ''
+  if s:IsLocked(l:lines)
+    let b:jot_text = join(s:Plain(l:lines) + [''], "\n")
+  endif
   " the other version is in this one now
   if !empty(get(b:, 'jot_merged', []))
-    if b:jot_disk ==# b:jot_merged[1]
+    if sha256(b:jot_text) ==# b:jot_merged[1]
       call delete(b:jot_merged[0])
     endif
     let b:jot_merged = []
@@ -227,11 +231,20 @@ endfunction
 " Puts what changed on disk into the note as it is here; 0 when both changed the same words
 function! s:MergeIn(theirs) abort
   let l:ours = join(getline(1, '$') + [''], "\n")
-  let l:got = system('node ' . shellescape(s:root . '/merge.mjs') . ' text', json_encode({'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1}))
-  if v:shell_error || l:got[0] !=# '{'
-    return 0
+  let l:ask = {'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1}
+  if get(b:, 'jot_lock', 0)
+    " system() would put the text in a file on its way
+    let l:got = get(s:LockDo(extend(l:ask, {'op': 'merge'})), 'value', 0)
+    if type(l:got) != v:t_dict
+      return 0
+    endif
+  else
+    let l:got = system('node ' . shellescape(s:root . '/merge.mjs') . ' text', json_encode(l:ask))
+    if v:shell_error || l:got[0] !=# '{'
+      return 0
+    endif
+    let l:got = json_decode(l:got)
   endif
-  let l:got = json_decode(l:got)
   let l:new = split(l:got.text, "\n", 1)
   if len(l:new) > 1 && l:new[-1] ==# ''
     call remove(l:new, -1)
@@ -285,19 +298,32 @@ endfunction
 
 " Runs before a note is written. Vim asks before it overwrites a file that changed, even with
 " !, but not when there is no file; so the other version is moved out of the way.
-function! s:KeepOther() abort
+function! s:KeepOther(...) abort
   let l:file = expand('%:p')
   let l:disk = s:Hash(l:file)
   let l:known = get(b:, 'jot_disk', '')
   if l:disk ==# '' || l:known ==# '' || l:disk ==# l:known
     return
   endif
-  let l:theirs = join(readfile(l:file, 'b'), "\n")
+  let l:lines = readfile(l:file, 'b')
+  let l:theirs = join(l:lines, "\n")
+  if s:IsLocked(l:lines)
+    let l:plain = s:Plain(l:lines)
+    if empty(l:plain)
+      throw 'jot: locked on another device; type :Lock to save this'
+    endif
+    let l:theirs = join(l:plain + [''], "\n")
+    if !get(b:, 'jot_lock', 0)
+      let b:jot_raw = join(l:lines, "\n")
+      call s:Guard()
+      let l:turned = 1
+    endif
+  endif
   let l:copy = expand('%:p:r') . ' (other ' . strftime('%Y-%m-%d %H%M%S') . ').md'
   if filereadable(l:copy) || rename(l:file, l:copy) != 0
     return
   endif
-  if l:disk ==# sha256(join(getline(1, '$') + [''], "\n"))
+  if l:theirs ==# join(getline(1, '$') + [''], "\n")
     call delete(l:copy)
   elseif s:MergeIn(l:theirs)
     " that version stays until this one is on disk
@@ -305,6 +331,10 @@ function! s:KeepOther() abort
     echo 'jot: this note also changed elsewhere; the changes of both are in it'
   else
     call s:Warn('this note also changed elsewhere; that version is in "' . fnamemodify(l:copy, ':t:r') . '"')
+  endif
+  if a:0 && exists('l:turned')
+    " Vim has begun to write it as it was, not locked
+    throw 'jot: this note is locked now; save it again'
   endif
 endfunction
 
@@ -318,7 +348,11 @@ function! s:LoadAgain(timer) abort
   if getcmdwintype() ==# '' && mode() =~# '^[ni]' && s:Wanted() && !&modified && index(['', get(b:, 'jot_disk', '')], s:Hash(expand('%:p'))) < 0
     let l:view = winsaveview()
     let l:folds = s:ClosedFolds()
-    silent! execute 'checktime' bufnr('%')
+    if get(b:, 'jot_lock', 0)
+      silent! edit!
+    else
+      silent! execute 'checktime' bufnr('%')
+    endif
     for [l:from, l:to] in l:folds
       silent! execute l:from . 'foldclose'
     endfor
@@ -1464,6 +1498,9 @@ function! s:AllFinds() abort
   endif
   for l:path in type(l:found) == v:t_dict ? l:found.notes : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
     let l:lines = readfile(l:path)
+    if match(l:lines, s:hidden_line) >= 0
+      continue
+    endif
     for l:n in range(len(l:lines))
       if l:lines[l:n] =~? s:find_line
         call add(l:out, {'path': l:path, 'line': l:n + 1, 'lines': l:lines})
@@ -1736,11 +1773,14 @@ function! s:Title(path, lines) abort
   let l:name = fnamemodify(s:MessageOf(a:path), ':t:r')
   let l:study = s:MessageOf(a:path) !=# a:path ? 'Study: ' : ''
   let l:title = l:name =~# '^\d\{4}-\d\d-\d\d-\d\{6}$' ? '' : l:name
+  if s:IsLocked(a:lines)
+    return l:title ==# '' ? a:lines[0] : '🔒 ' . l:study . l:title
+  endif
   let l:speaker = ''
   for l:l in a:lines
     if l:l =~? s:speaker_line
       let l:speaker = l:speaker ==# '' ? trim(substitute(l:l, '\c' . s:speaker_line, '', '')) : l:speaker
-    elseif l:title ==# '' && l:l =~# '\a' && l:l !~? s:hymn_line && l:l !~? s:reading_line && l:l !~? s:find_line && l:l !~? '^\s*date:\|^\s*\d\+/\d\+'
+    elseif l:title ==# '' && l:l =~# '\a' && l:l !~? s:hymn_line && l:l !~? s:reading_line && l:l !~? s:find_line && l:l !~? s:hidden_line && l:l !~? '^\s*date:\|^\s*\d\+/\d\+'
       let l:title = trim(substitute(l:l, '^\s*#\+\s*\(Study: \)\?', '', ''))
     endif
   endfor
@@ -1748,13 +1788,14 @@ function! s:Title(path, lines) abort
 endfunction
 
 let s:most_notes = 400
+let s:only_hidden = '\c\(^\|\s\)\zsis:hidden\ze\(\s\|$\)'
 function! s:Notes(words) abort
   if !empty(s:pick)
     return
   endif
   call s:Autosave(0)
   let l:dir = s:NotesDir()
-  let l:want = split(tolower(a:words))
+  let l:want = split(tolower(substitute(a:words, s:only_hidden, '', '')))
   " a verse or a chapter ("eph 4:4", "eph 4") finds the notes that mention it in any form;
   " words find the best notes first (src/rank.js). Without node: the notes with the words, newest first
   let l:found = v:null
@@ -1779,6 +1820,10 @@ function! s:Notes(words) abort
   for l:path in l:ranked ? map(copy(l:found.notes), 'v:val[0]') : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
     " a long note: only what the list shows of it
     let l:lines = l:ranked ? readfile(l:path, '', max([201] + l:hits[l:path])) : readfile(l:path)
+    if !l:ranked && (match(l:lines, s:hidden_line) >= 0) != (a:words =~? s:only_hidden)
+      continue
+    endif
+    let l:lines = s:Peek(l:lines)
     if !l:ranked && !empty(l:want)
       let l:text = tolower(join([l:path[len(l:dir):]] + l:lines, "\n"))
       if !empty(filter(copy(l:want), 'stridx(l:text, v:val) < 0'))
@@ -1792,7 +1837,7 @@ function! s:Notes(words) abort
           \ 'text': [l:ranked ? l:titles[l:path] : s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
   endfor
   if empty(l:items)
-    call s:Warn(a:words ==# '' ? 'no notes in ' . l:dir : 'no note has "' . a:words . '"')
+    call s:Warn(a:words ==# '' ? 'no notes in ' . l:dir : a:words ==? 'is:hidden' ? 'no hidden notes' : 'no note has "' . a:words . '"')
     if a:words !=# ''
       call timer_start(0, {-> s:Notes('')})
     endif
@@ -1800,8 +1845,8 @@ function! s:Notes(words) abort
   endif
   call sort(l:items, l:ranked && !l:verse && !empty(l:want) ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
   let s:origin = [bufnr('%'), line('.'), getline('.')]
-  let l:title = (a:words ==# '' ? '' : '"' . a:words . '" · ') . (l:count > s:most_notes ? s:most_notes . ' of ' . l:count . ' · ' : '')
-        \ . 'Enter open · / find · n new · r rename · m move · h history · d delete · Space tick · t trash'
+  let l:title = (a:words ==# '' ? '' : a:words ==? 'is:hidden' ? 'Hidden · ' : '"' . a:words . '" · ') . (l:count > s:most_notes ? s:most_notes . ' of ' . l:count . ' · ' : '')
+        \ . '/ find · n new · r rename · m move · h history · d delete · l lock · x hide · H hidden · t trash'
   call s:ShowPicker(l:items, 0, l:title, '')
   if !empty(s:pick)
     let s:pick.title = l:title
@@ -1839,6 +1884,380 @@ function! s:NotesHere() abort
   endif
 endfunction
 
+" ── locked and hidden notes ──────────────────────────────────────────────
+" A locked note is encrypted in its file (src/lock.js). lock.mjs, which runs beside Vim from the first one that is
+" opened, has the key until :Lock closes them again; here is only the text in the buffer. That text must not get
+" to the disk another way: no swap or undo file, and no registers in viminfo.
+let s:locks = 0
+let s:sid = expand('<SID>')
+function! s:LockDo(msg) abort
+  if type(s:locks) != v:t_job || job_status(s:locks) !=# 'run'
+    if !executable('node')
+      return {'error': 'locked notes need Node.js'}
+    endif
+    let s:locks = job_start(['node', s:root . '/lock.mjs', 'serve'], {'mode': 'json', 'err_io': 'null', 'env': {'JOT_NOTES': s:NotesDir()}})
+  endif
+  let l:got = ch_evalexpr(s:locks, a:msg, {'timeout': 600000})
+  return type(l:got) == v:t_dict ? l:got : {'error': 'the program that opens locked notes stopped'}
+endfunction
+
+function! s:IsLocked(lines) abort
+  return match(a:lines[:9], '^jot-lock:1:') >= 0
+endfunction
+
+function! s:LockedFile(path) abort
+  return filereadable(a:path) && s:IsLocked(readfile(a:path, '', 10))
+endfunction
+
+" The lines of a locked note, or [] while it is not unlocked; other lines as they are
+function! s:Plain(lines) abort
+  if !s:IsLocked(a:lines)
+    return a:lines
+  endif
+  let l:got = s:LockDo({'op': 'open', 'text': join(a:lines + [''], "\n")})
+  return has_key(l:got, 'error') || type(l:got.value.text) != v:t_string ? [] : s:Split(l:got.value.text)
+endfunction
+
+function! s:Split(text) abort
+  let l:lines = split(a:text, "\n", 1)
+  return len(l:lines) > 1 && l:lines[-1] ==# '' ? l:lines[:-2] : l:lines
+endfunction
+
+" What a list shows of a note
+function! s:Peek(lines) abort
+  return s:IsLocked(a:lines) ? [a:lines[0], '', 'This note is locked.'] : a:lines
+endfunction
+
+function! s:Guard() abort
+  setlocal noswapfile noundofile noautoread
+  let b:jot_lock = 1
+  if filereadable(undofile(expand('%:p')))
+    " from before it was locked, perhaps on another device
+    call delete(undofile(expand('%:p')))
+  endif
+  if &viminfo !=# ''
+    let &viminfo = '<0,/0' . substitute(',' . &viminfo, '\v,[<"/]\d+', '', 'g')
+  endif
+  augroup jot_lock
+    autocmd! * <buffer>
+    autocmd BufWriteCmd <buffer> call s:WriteLocked(expand('<afile>:p'))
+  augroup END
+endfunction
+
+function! s:Unguard() abort
+  unlet! b:jot_lock b:jot_shut b:jot_raw
+  autocmd! jot_lock * <buffer>
+  setlocal swapfile< undofile< autoread< modifiable noreadonly
+endfunction
+
+" All of the buffer, with nothing left to undo to
+function! s:SetAll(lines) abort
+  setlocal modifiable noreadonly
+  let l:levels = &l:undolevels
+  setlocal undolevels=-1
+  silent keepjumps %delete _
+  call setline(1, a:lines)
+  let &l:undolevels = l:levels
+  setlocal nomodified
+endfunction
+
+" After a note was read from its file
+function! s:Opened() abort
+  if !s:IsLocked(getline(1, 10))
+    if get(b:, 'jot_lock', 0)
+      call s:Unguard()
+    endif
+    return
+  endif
+  call s:Guard()
+  let b:jot_raw = join(getline(1, '$') + [''], "\n")
+  if !s:Fill()
+    call s:Shut()
+    let l:nr = bufnr('%')
+    call timer_start(0, {-> bufnr('%') == l:nr && s:Unlock()})
+  endif
+endfunction
+
+" Puts the text of a locked note in its buffer; 0 while the password is not known
+function! s:Fill() abort
+  let l:got = s:LockDo({'op': 'open', 'text': b:jot_raw})
+  if has_key(l:got, 'error')
+    call s:Warn(l:got.error)
+    return 0
+  elseif type(l:got.value.text) != v:t_string
+    return 0
+  endif
+  call s:SetAll(s:Split(l:got.value.text))
+  let b:jot_shut = 0
+  silent! nunmap <buffer> <CR>
+  return 1
+endfunction
+
+function! s:Shut() abort
+  call s:SetAll([split(b:jot_raw, "\n")[0], '', 'This note is locked. Press Enter and type your password.'])
+  setlocal nomodifiable readonly
+  let b:jot_shut = 1
+  nnoremap <buffer> <silent> <CR> <Cmd>call <SID>Unlock()<CR>
+endfunction
+
+function! s:Unlock() abort
+  if get(b:, 'jot_shut', 0) && s:Ready(b:jot_raw) && s:Fill()
+    call s:OnDisk()
+    call s:Queue()
+    redraw
+  endif
+endfunction
+
+" Asks for the password when it is needed: for this locked note, or, with '', to lock one. 1 when it is known
+function! s:Ready(text) abort
+  let l:is = s:LockDo({'op': 'state', 'text': a:text})
+  if has_key(l:is, 'error')
+    call s:Warn(l:is.error)
+    return 0
+  elseif l:is.value.ready
+    return 1
+  endif
+  let l:ask = l:is.value.first ? 'New password for all locked notes (it cannot be recovered): ' : 'Password for locked notes: '
+  for l:try in range(3)
+    let l:word = inputsecret(l:ask)
+    redraw
+    if l:word ==# ''
+      return 0
+    endif
+    if l:is.value.first
+      let l:again = inputsecret('The same password again: ')
+      redraw
+      if l:again !=# l:word
+        let l:ask = 'They were not the same. Choose a password: '
+        continue
+      endif
+    endif
+    let l:got = s:LockDo({'op': 'unlock', 'text': a:text, 'password': l:word})
+    if has_key(l:got, 'error')
+      let l:ask = toupper(l:got.error[0]) . l:got.error[1:] . '. Password: '
+    elseif l:got.value
+      return 1
+    else
+      let l:ask = 'That is not the password. Try again: '
+    endif
+  endfor
+  return 0
+endfunction
+
+" Instead of Vim's own writing, for a locked note
+function! s:WriteLocked(file) abort
+  if get(b:, 'jot_shut', 0)
+    if !filereadable(a:file)
+      throw 'jot: the note is locked; unlock it first'
+    endif
+    setlocal nomodified
+    return
+  endif
+  let l:here = a:file ==# expand('%:p')
+  if l:here
+    call s:KeepOther()
+  endif
+  let l:got = s:LockDo({'op': 'seal', 'path': s:InNotes(a:file), 'text': join(getline(1, '$') + [''], "\n"), 'was': get(b:, 'jot_raw', '')})
+  if has_key(l:got, 'error')
+    throw 'jot: ' . l:got.error
+  endif
+  let l:part = fnamemodify(a:file, ':h') . '/.lock-' . getpid() . '.swx'
+  if writefile(split(l:got.value.text, "\n", 1), l:part, 'b') != 0 || rename(l:part, a:file) != 0
+    throw 'jot: could not write ' . a:file
+  endif
+  if l:here
+    let b:jot_raw = l:got.value.text
+    setlocal nomodified
+    call s:OnDisk()
+    let s:unsaved = 1
+  endif
+endfunction
+
+function! s:Again() abort
+  let l:view = winsaveview()
+  silent edit!
+  call winrestview(l:view)
+endfunction
+
+" The note's file was changed by lock.mjs: load it again wherever it is open
+function! s:Reread(path) abort
+  for l:file in [s:MessageOf(a:path), s:StudyOf(a:path)]
+    let l:nr = s:Buf(l:file)
+    if !l:nr
+      continue
+    endif
+    let l:wins = win_findbuf(l:nr)
+    if empty(l:wins)
+      execute 'bwipeout!' l:nr
+    else
+      call win_execute(l:wins[0], 'call ' . s:sid . 'Again()')
+    endif
+  endfor
+  let s:unsaved = 1
+  call s:Queue()
+endfunction
+
+" Why this note cannot be locked or hidden now, or ''
+function! s:NotNow(path) abort
+  if s:InNotes(a:path)[0] ==# '/'
+    return 'only notes in the jot folder can be locked or hidden'
+  endif
+  for l:file in [s:MessageOf(a:path), s:StudyOf(a:path)]
+    let l:nr = s:Buf(l:file)
+    if l:nr && getbufvar(l:nr, '&modified')
+      if l:nr == bufnr('%')
+        call s:Save()
+      elseif !empty(win_findbuf(l:nr))
+        call win_execute(win_findbuf(l:nr)[0], 'call ' . s:sid . 'Save()')
+      endif
+    endif
+    let l:busy = s:Busy(l:file)
+    if l:busy !=# ''
+      return 'that note ' . l:busy
+    endif
+  endfor
+  return s:LockedOrThere(a:path) ? '' : 'save this note first'
+endfunction
+
+function! s:LockedOrThere(path) abort
+  return filereadable(s:MessageOf(a:path)) || filereadable(a:path)
+endfunction
+
+function! s:LockNote(path) abort
+  let l:why = s:NotNow(a:path)
+  if l:why !=# ''
+    call s:Warn(l:why)
+    return
+  elseif !s:Ready('')
+    return
+  endif
+  for l:file in filter([undofile(s:MessageOf(a:path)), undofile(s:StudyOf(a:path))], 'filereadable(v:val)')
+    call delete(l:file)
+  endfor
+  let l:got = s:LockDo({'op': 'lock', 'path': s:InNotes(a:path)})
+  if has_key(l:got, 'error')
+    call s:Warn(l:got.error)
+    return
+  endif
+  call s:Reread(a:path)
+  redraw
+  let l:n = l:got.value.old
+  if l:n
+    let l:yes = input('Locked. Erase ' . (l:n == 1 ? 'the older readable version' : l:n . ' older readable versions') . ' for good too? (y/n) ')
+    redraw
+    if l:yes =~? '^y'
+      echo 'jot: erasing…'
+      redraw
+      let l:got = s:LockDo({'op': 'erase', 'path': s:InNotes(a:path)})
+      redraw
+      if has_key(l:got, 'error')
+        call s:Warn(l:got.error)
+      else
+        echo 'jot: locked; ' . l:got.value.said
+      endif
+      return
+    endif
+  endif
+  call s:Backup()
+  echo 'jot: locked' . (l:n ? '; older versions stay readable until jot erase NAME' : '')
+endfunction
+
+function! s:FreeNote(path) abort
+  let l:file = s:LockedFile(s:MessageOf(a:path)) ? s:MessageOf(a:path) : a:path
+  if !s:LockedFile(l:file)
+    call s:Warn('this note is not locked')
+    return
+  endif
+  let l:why = s:NotNow(a:path)
+  if l:why !=# ''
+    call s:Warn(l:why)
+    return
+  elseif !s:Ready(join(readfile(l:file) + [''], "\n"))
+    return
+  endif
+  let l:yes = input('Take the lock off this note for good? (y/n) ')
+  redraw
+  if l:yes !~? '^y'
+    return
+  endif
+  let l:got = s:LockDo({'op': 'free', 'path': s:InNotes(a:path)})
+  if has_key(l:got, 'error')
+    call s:Warn(l:got.error)
+    return
+  endif
+  call s:Reread(a:path)
+  redraw
+  echo 'jot: this note is not locked any more'
+endfunction
+
+" All unlocked notes are closed again, and the key is forgotten
+function! s:CloseAll() abort
+  let l:bufs = map(filter(getbufinfo({'bufloaded': 1}), 'get(v:val.variables, "jot_lock", 0) && !get(v:val.variables, "jot_shut", 0)'), 'v:val.bufnr')
+  for l:nr in l:bufs
+    if getbufvar(l:nr, '&modified') && !empty(win_findbuf(l:nr))
+      call win_execute(win_findbuf(l:nr)[0], 'call ' . s:sid . 'Save()')
+    endif
+    if getbufvar(l:nr, '&modified')
+      call s:Warn('not locked: ' . fnamemodify(bufname(l:nr), ':t:r') . ' has unsaved changes')
+      return
+    endif
+  endfor
+  call s:LockDo({'op': 'close'})
+  for l:nr in l:bufs
+    if empty(win_findbuf(l:nr))
+      execute 'bwipeout!' l:nr
+    else
+      call win_execute(win_findbuf(l:nr)[0], 'call ' . s:sid . 'Shut()')
+    endif
+  endfor
+  call s:Queue()
+  redraw
+  echo 'jot: locked notes are closed'
+endfunction
+
+" :Lock locks this note; in one that is locked and open, it closes them all again
+function! s:Lock() abort
+  if get(b:, 'jot_shut', 0)
+    call s:Unlock()
+  elseif get(b:, 'jot_lock', 0)
+    call s:CloseAll()
+  elseif s:LockedFile(expand('%:p'))
+    " locked on another device while it was being changed here
+    if s:Ready(join(readfile(expand('%:p')) + [''], "\n"))
+      call s:Save()
+    endif
+  else
+    call s:LockNote(expand('%:p'))
+  endif
+endfunction
+
+function! s:HideNote(path) abort
+  let l:why = s:NotNow(a:path)
+  let l:file = filereadable(s:MessageOf(a:path)) ? s:MessageOf(a:path) : a:path
+  if l:why !=# ''
+    call s:Warn(l:why)
+    return
+  endif
+  let l:lines = readfile(l:file)
+  if s:IsLocked(l:lines) && !s:Ready(join(l:lines + [''], "\n"))
+    return
+  endif
+  let l:on = match(l:lines, s:hidden_line) < 0
+  let l:got = s:LockDo({'op': 'hide', 'path': s:InNotes(l:file), 'on': l:on ? v:true : v:false})
+  if has_key(l:got, 'error')
+    call s:Warn(l:got.error)
+    return
+  endif
+  call s:Reread(l:file)
+  redraw
+  echo l:on ? 'jot: hidden; gl then H lists the hidden notes' : 'jot: this note is in the lists again'
+endfunction
+let s:hidden_line = '\c^\s*hidden:\s*yes\s*$'
+
+command! Lock call s:Lock()
+command! Unlock call s:FreeNote(expand('%:p'))
+command! Hide call s:HideNote(expand('%:p'))
+
 " ── earlier versions ─────────────────────────────────────────────────────
 function! s:Git(args) abort
   return system('git -C ' . shellescape(s:NotesDir()) . ' -c core.quotePath=false ' . join(map(a:args, 'shellescape(v:val)')))
@@ -1855,7 +2274,11 @@ function! s:History(path) abort
       let l:at = split(l:line[1:])
     elseif l:line !=# '' && !empty(l:at) && len(l:items) < 60
       let l:lines = split(s:Git(['show', l:at[0] . ':' . l:line]), "\n", 1)
-      if !v:shell_error
+      if !v:shell_error && s:IsLocked(l:lines)
+        " the older versions of a locked note, once it is open
+        let l:lines = s:Plain(l:lines[:-2]) + ['']
+      endif
+      if !v:shell_error && len(l:lines) > 1
         call add(l:items, {'on': 0, 'note': 0, 'out': [], 'path': a:path, 'lines': l:lines[-1] ==# '' ? l:lines[:-2] : l:lines,
               \ 'label': strftime('%a %b %e %l:%M %p  ', str2nr(l:at[1])),
               \ 'text': [(len(l:lines) - 1) . ' lines', ''] + l:lines})
@@ -1929,7 +2352,7 @@ endfunction
 
 function! s:Lines(path) abort
   let l:nr = a:path ==# '' ? bufnr('%') : s:Buf(a:path)
-  return l:nr ? getbufline(l:nr, 1, '$') : filereadable(a:path) ? readfile(a:path) : []
+  return l:nr ? getbufline(l:nr, 1, '$') : filereadable(a:path) ? s:Plain(readfile(a:path)) : []
 endfunction
 
 " Changes whenever the text does
@@ -2145,6 +2568,10 @@ function! s:OpenStudy() abort
   let l:note = expand('%:p')
   if l:note ==# ''
     call s:Warn('save this note first')
+    return 0
+  endif
+  if get(b:, 'jot_shut', 0)
+    call s:Warn('unlock this note first')
     return 0
   endif
   let l:title = s:Title(l:note, map(filter(copy(getline(1, '$')), 'v:val !~? s:speaker_line'), 'substitute(v:val, s:mark, "", "g")'))
@@ -3030,7 +3457,7 @@ let s:ended = {'buf': 0, 'line': 0, 'at': {}}
 let s:between = '[[:space:]—–/]'
 
 function! s:Word() abort
-  if !s:typing || !exists('*state') || !s:Wanted()
+  if !s:typing || !exists('*state') || !s:Wanted() || get(b:, 'jot_lock', 0)
     return
   endif
   let [l:line, l:col] = [line('.'), col('.')]
@@ -3427,7 +3854,7 @@ function! s:ToggleKeys() abort
 endfunction
 
 function! s:NotesKey(id, key) abort
-  if a:key =~# '^[/nrmdht]$'
+  if a:key =~# '^[/nrmdhtlxH]$'
     let s:pick.do = a:key
     call popup_close(a:id, 1)
     return 1
@@ -3479,6 +3906,21 @@ function! s:NotesDo(do, item, words) abort
     return
   elseif a:do ==# 't'
     call s:Trash()
+    return
+  elseif a:do ==# 'H'
+    call s:Notes(a:words =~? s:only_hidden ? '' : 'is:hidden')
+    return
+  elseif a:do ==# 'x'
+    call s:HideNote(l:path)
+    call s:Notes(a:words)
+    return
+  elseif a:do ==# 'l'
+    if s:LockedFile(l:path)
+      call s:FreeNote(l:path)
+    else
+      call s:LockNote(l:path)
+    endif
+    call s:Notes(a:words)
     return
   elseif a:do ==# '/'
     let l:words = input('Find notes with: ', '')
@@ -3641,7 +4083,7 @@ function! s:Trash() abort
   endif
   let l:items = []
   for l:t in json_decode(l:out)
-    let l:lines = split(l:t.text, "\n", 1)
+    let l:lines = s:Peek(split(l:t.text, "\n", 1))
     let l:folder = fnamemodify(l:t.path, ':h')
     call add(l:items, {'on': 0, 'note': 0, 'out': [], 'id': l:t.id,
           \ 'label': printf('%2d %s left  ', l:t.left, l:t.left == 1 ? 'day ' : 'days') . (l:folder ==# '.' ? '' : l:folder . '/ '),
@@ -4101,6 +4543,8 @@ let s:help = [
       \ '  Ctrl-L   verses; on a Speaker: or Hymn: line, fill it in',
       \ '  Ctrl-F   note on the word just typed; again to go back',
       \ '  Ctrl-Q   find a quote           Ctrl-T   date and time here',
+      \ 'IN THE NOTES LIST (gl)',
+      \ '  l  lock with a password, or take the lock off   x  hide   H  hidden notes',
       \ 'IN A LIST',
       \ '  j k  move    Space  tick    Enter  insert    Esc  cancel',
       \ '  1-9  tick that footnote    quotes: o ministrybooks.org, v by volume, l later',
@@ -4109,7 +4553,8 @@ let s:help = [
       \ '  :cursor  :selection  shown in the preview, or not',
       \ '  :typing  speed and time, by speaker   :unused  keys not used yet',
       \ '  :typing report  trends, slow letter pairs, corrections',
-      \ '  :abbrevs words typed out that have an abbreviation']
+      \ '  :abbrevs words typed out that have an abbreviation',
+      \ '  :Lock  lock this note, or close the open ones   :Unlock  for good   :Hide']
 
 let s:study_help = [
       \ 'STUDY NOTE',
@@ -4583,8 +5028,11 @@ augroup jot
   if exists('##ModeChanged')
     autocmd ModeChanged * call s:Queue()
   endif
+  autocmd BufReadPost *.md call s:Opened()
   autocmd BufReadPost,BufWritePost *.md call s:OnDisk()
-  autocmd BufWritePre *.md if get(g:, 'jot_notes', 0) && expand('<afile>:p') ==# expand('%:p') | call s:KeepOther() | endif
+  " a study note of a locked note is locked too
+  autocmd BufNewFile *.study.md if s:LockedFile(s:MessageOf(expand('%:p'))) | call s:Guard() | call timer_start(0, {-> s:Ready('')}) | endif
+  autocmd BufWritePre *.md if get(g:, 'jot_notes', 0) && expand('<afile>:p') ==# expand('%:p') | call s:KeepOther(1) | endif
   if get(g:, 'jot_notes', 0)
     " having this at all stops Vim from asking what to do
     autocmd FileChangedShell *.md let v:fcs_choice = ''

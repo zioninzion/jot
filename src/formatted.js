@@ -1,4 +1,4 @@
-import { FIND, escHtml, render } from './render.js';
+import { PRIVATE, escHtml, render } from './render.js';
 
 /** One line of the note. Styles are inline because mail programs drop style sheets */
 function para(b, tag = 'p', cls = '') {
@@ -104,7 +104,7 @@ let hid;addEventListener('beforeprint',()=>{hid=B.contains('z');was=all.map(d=>[
  *  A note without a heading gets its file name */
 export function webPage(list, name) {
   const bodies = list.map(({ lines, title }) => {
-    lines = lines.filter((l) => !FIND.test(l));
+    lines = lines.filter((l) => !PRIVATE.test(l));
     const named = !title || /^\d{4}-\d\d-\d\d-\d{6}$/.test(title) || lines.some((l) => /^#\s/.test(l) || l.trim().toLowerCase() === title.toLowerCase());
     return folded(named ? lines : ['# ' + title, '', ...lines], list.length > 1);
   });

@@ -26,7 +26,7 @@ async function check(p) {
   if (await there(dirname(join(NOTES, p))) && !await inside(p)) throw new Error('outside the notes folder: ' + p);
 }
 const studyOf = (p) => (p.endsWith('.study.md') ? null : p.replace(/\.md$/, '.study.md'));
-const undoOf = (f) => join(dirname(f), `.${basename(f)}.un~`); // Vim's undo history
+export const undoOf = (f) => join(dirname(f), `.${basename(f)}.un~`); // Vim's undo history
 
 async function carry(from, to) {
   await mkdir(dirname(to), { recursive: true });

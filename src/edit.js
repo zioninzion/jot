@@ -2,6 +2,7 @@
 // Each takes {text, at} (at = cursor) and returns a new one, or null for "nothing to do".
 // Same rules as vim/plugin/jot.vim; change them together.
 import { Text } from '@codemirror/state';
+import { isHiddenLine, locked } from './lock.js';
 import { parseOutline } from './outline.js';
 import { MARKER, SPEAKER, READING } from './study.js';
 
@@ -222,9 +223,10 @@ export function reading(s, text) {
 export function titleOf(path, text) {
   const study = /\.study\.md$/.test(path), name = path.replace(/^.*\//, '').replace(/(\.study)?\.md$/, '');
   let title = /^\d{4}-\d\d-\d\d-\d{6}$/.test(name) ? '' : name, who = '';
+  if (locked(text)) return { title: title ? `🔒 ${study ? 'Study: ' : ''}${title}` : text.split('\n', 1)[0].trim(), who };
   for (const l of text.split('\n')) {
     if (SPEAKER.test(l)) who ||= l.replace(SPEAKER, '').trim();
-    else if (!title && /[a-z]/i.test(l) && !HYMN.test(l) && !READING.test(l) && !/^\s*(?:date|find):|^\s*\d+\/\d+/i.test(l)) title = l.replace(/^\s*#+\s*(Study: )?/, '').trim();
+    else if (!title && /[a-z]/i.test(l) && !HYMN.test(l) && !READING.test(l) && !/^\s*(?:date|find):|^\s*\d+\/\d+/i.test(l) && !isHiddenLine(l)) title = l.replace(/^\s*#+\s*(Study: )?/, '').trim();
   }
   return { title: (study ? 'Study: ' : '') + (title || '(no title)'), who };
 }

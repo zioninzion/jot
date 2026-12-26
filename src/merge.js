@@ -1,5 +1,7 @@
 // Two versions of a note that both came from a third: the changes of each, in one text. Lines are matched
 // first, then the words of a line that both changed. What both put in the same place stays, ours first.
+import { locked } from './lock.js';
+
 const WORDS = /\s+|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu;
 const words = (s) => s.match(WORDS) || [];
 const MOST = 4e6; // pairs to compare; beyond that it would take seconds
@@ -111,6 +113,7 @@ function mergeLine(base, ours, theirs) {
 export function merge(base, ours, theirs) {
   if (ours === theirs || theirs === base) return ours;
   if (ours === base) return theirs;
+  if ([base, ours, theirs].some(locked)) return null; // encrypted: each save changes all of it
   const [o, a, b] = [base, ours, theirs].map((s) => s.split('\n')), out = [];
   const items = weave(o, a, b, true, (side, list) => list.map((j) => [a, b][side][j]).join('\n'));
   if (!items) return null;

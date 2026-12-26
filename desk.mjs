@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { ABBREV } from './abbrev-path.mjs';
 import { searchLibrary } from './library.mjs';
 import { find } from './note-index.mjs';
+import { codec, ops as lock, ring } from './lock.mjs';
 import { change, hash, read } from './notes.mjs';
+import { hidden, locked, shown } from './src/lock.js';
 import { record } from './typing.mjs';
 import { titleOf } from './src/edit.js';
 import { follow } from './links.mjs';
@@ -26,7 +28,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url)), QUOTES = process.env.
 let timer = null, changed = false;
 const run = (cmd, args) => spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 function backUp() { clearTimeout(timer); timer = null; changed = false; run(join(ROOT, 'bin/backup'), []); }
-function wrote() { changed = true; timer ||= setTimeout(backUp, 300e3); }
+function wrote() { changed = true; timer ||= setTimeout(backUp, 300e3).unref(); } // stdin keeps it running
 
 const files = async () => (await readdir(NOTES, { recursive: true })).filter(isNote);
 const about = async (path) => {
@@ -34,8 +36,9 @@ const about = async (path) => {
   if (!s?.isFile() || s.size > 5e6 || !await inside(path)) return null;
   const text = await read(path);
   if (text === null) return null;
-  const { title, who } = titleOf(path, text);
-  return { path, title: title + (who ? ` · ${who}` : ''), text, rev: hash(text), updated: s.mtimeMs, created: s.birthtimeMs };
+  const { title, who } = titleOf(path, text), is = locked(text), plain = is ? await ring.open(text) : text;
+  // shut: locked, and the password was not given yet
+  return { path, title: title + (who ? ` · ${who}` : ''), text: plain ?? '', ...(is && { locked: true, shut: plain === null }), hidden: hidden(text), rev: hash(text), updated: s.mtimeMs, created: s.birthtimeMs };
 };
 const everything = async () => (await Promise.all((await files()).map(about))).filter(Boolean);
 
@@ -45,9 +48,9 @@ async function open(args) {
   if (!a) return {};
   if (a === 'ls') return { list: more.join(' ') };
   if (more.length) return { vim: true };
-  if (a === 'last') { const n = (await everything()).sort((x, y) => y.updated - x.updated)[0]; return n ? { path: n.path } : {}; }
+  if (a === 'last') { const n = (await everything()).filter((x) => !x.hidden).sort((x, y) => y.updated - x.updated)[0]; return n ? { path: n.path } : {}; }
   if (a === 'ideas') return await read('ideas.md') === null ? { vim: true } : { path: 'ideas.md' };
-  if (/^(idea|trash|find|import|pdf|html|folder|backup|setup|phone|app|help)$/.test(a)) return { vim: true };
+  if (/^(idea|trash|erase|find|import|pdf|html|folder|backup|setup|phone|app|help)$/.test(a)) return { vim: true };
   let path = a + '.md';
   if (isAbsolute(a)) {
     const dir = await realpath(dirname(a)).catch(() => null);
@@ -61,12 +64,18 @@ export const ops = {
   all: everything,
   /** For the list: the first of what is found, without the text; line: the one that shows why */
   find: async ({ q = '', most = 200 }) => Promise.all((await find(NOTES, q)).found.slice(0, most).map(async ({ path, title, time, lines: [at] }) =>
-    ({ path, title, updated: time, line: at ? ((await read(path)) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
+    ({ path, title, updated: time, line: at ? shown(await read(path) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
   count: async () => (await files()).length,
   get: ({ path }) => (isNote(path) ? about(path) : null),
   /** null: as it was; {gone}; or the note as it is now */
   look: async ({ path, rev }) => { const n = isNote(path) && await about(path); return !n ? { gone: true } : n.rev === rev ? null : n; },
-  put: async (m) => { const r = await change(m, 'other'); if (r.error) throw new Error(r.error); wrote(); return r; },
+  put: async (m) => { const r = await change(m, 'other', codec); if (r.error) throw new Error(r.error); wrote(); return r; },
+  /* locking and hiding: lock.mjs */
+  state: lock.state, unlock: lock.unlock, close: lock.close,
+  lock: async (m) => { const r = await lock.lock(m); wrote(); return r; },
+  free: async (m) => { const r = await lock.free(m); wrote(); return r; },
+  hide: async (m) => { const r = await lock.hide(m); wrote(); return r; },
+  erase: async (m) => (await lock.erase(m)).said,
   del: async ({ path }) => { await toTrash(path); wrote(); },
   abbrev: () => readFile(ABBREV, 'utf8').catch(() => ''),
   quotes: ({ q }) => searchLibrary(q, QUOTES, join(ROOT, 'dist')),

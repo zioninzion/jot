@@ -23,22 +23,24 @@ export async function write(p, text) {
 /** One edit, on top of the version its editor had (base; null = new note).
  *  If the note changed here too, the changes of both go into it (was: the text of the version the editor had).
  *  When both changed the same words, both are kept: this one goes beside it under a new name, with `who` in it.
+ *  codec (lock.mjs): opens and closes locked notes; without it their text is taken as it is.
  *  Returns {path, rev}, with {sent, text} when it was merged, or {copy} for that name. */
-export async function change({ path, base, was, text }, who) {
+export async function change({ path, base, was, text }, who, codec) {
   if (!isNote(path) || typeof text !== 'string') return { path, error: 'not a note' };
-  const now = await read(path);
-  if (now === text) return { path, rev: hash(text) };
-  if (now === null || hash(now) === base) { await write(path, text); return { path, rev: hash(text) }; }
-  const merged = typeof was === 'string' && hash(was) === base ? merge(was, now, text) : null;
-  if (merged !== null) {
-    if (merged !== now) await write(path, merged);
-    return { path, rev: hash(merged), sent: hash(text), text: merged };
-  }
+  const file = await read(path), shut = !!codec && await codec.needed(path, file);
+  const now = shut && file !== null ? await codec.open(file) : file;
+  const put = async (p, t) => { const full = shut ? await codec.seal(p, t, file) : t; await write(p, full); return hash(full); };
+  const is = shut ? { locked: true } : {};
+  if (now === text) return { path, rev: hash(file), ...is };
+  if (now === null || hash(file) === base) return { path, rev: await put(path, text), ...is };
+  // the version a locked note's editor had is not known by its text
+  const merged = typeof was === 'string' && (shut || hash(was) === base) ? merge(was, now, text) : null;
+  if (merged !== null) return { path, rev: merged === now ? hash(file) : await put(path, merged), sent: shut ? base : hash(text), text: merged, ...is };
   const d = new Date(), stamp = `${who} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
   for (let i = 1; ; i++) {
     const copy = path.replace(/\.md$/, ` (${stamp}${i > 1 ? ` ${i}` : ''}).md`), there = await read(copy);
-    if (there === null) await write(copy, text);
-    else if (there !== text) continue;
-    return { path, rev: hash(now), copy };
+    if (there === null) await put(copy, text);
+    else if (shut || there !== text) continue;
+    return { path, rev: hash(file), copy };
   }
 }

@@ -51,6 +51,8 @@ export function inline(src, ctx) {
 
 /** A quote still to be looked up: "Find: words / lee; volume" */
 export const FIND = /^\s*find:/i;
+/** Lines that are only for whoever has the note: left out of what is printed and shared */
+export const PRIVATE = /^\s*(?:find:|hidden:\s*yes\s*$)/i;
 
 const BARE = /^\s*(?:(?:[IVXLCDM]+|[A-Z]|\d+|[a-z]+)[.)]|\((?:\d+|[a-z])\))\s*$/;
 

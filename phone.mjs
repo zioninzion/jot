@@ -13,6 +13,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { erase } from './lock.mjs';
 import { change as edit, hash, read, write as put } from './notes.mjs';
 import * as trash from './trash.mjs';
 import { NOTES, inside, isNote } from './trash.mjs';
@@ -130,6 +131,7 @@ async function act({ op, path, to, files = [], id, ids = [] }) {
   else if (op === 'movedir') { if (await trash.moveDir(path, to)) await typingMoved((p) => (p.startsWith(path + '/') ? to + p.slice(path.length) : p)); }
   else if (op === 'restore') await trash.restore(id);
   else if (op === 'rmdir') await trash.removeDir(path);
+  else if (op === 'erase') await erase(path, { copy: false });
   else if (op === 'remove') for (const x of ids) await trash.remove(x);
   backUp();
 }
@@ -177,13 +179,18 @@ async function quoteStamp() {
 const SEND = 3e6; // characters of notes in one answer; the phone gives up on one that takes too long
 async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], typed = [] }) {
   const results = [], doneIdeas = [], doneOps = [];
-  for (const o of ops) {
+  // a note is locked by a change, and then its old versions are erased
+  for (const o of ops.filter((x) => x.op !== 'erase')) {
     if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
     doneOps.push({ key: o.key, error: did.get(o.key) });
     // the folder stayed where it was, and so do the notes changed in it
     if (o.op === 'movedir' && did.get(o.key)) for (const c of changes) if (String(c.path).startsWith(o.to + '/')) c.path = o.path + c.path.slice(o.to.length);
   }
   for (const c of changes) results.push(await change(c).catch((e) => ({ path: c.path, error: e.message })));
+  for (const o of ops.filter((x) => x.op === 'erase')) {
+    if (!did.has(o.key)) did.set(o.key, await act(o).then(() => undefined, (e) => e.message));
+    doneOps.push({ key: o.key, error: did.get(o.key) });
+  }
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
   const counted = await typing.record(typed, 'phone').then(() => true, (e) => { console.error(e); return false; });
   const all = await allNotes(), notes = [];

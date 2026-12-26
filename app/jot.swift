@@ -391,6 +391,15 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
   @objc func smaller(_ s: Any?) { fontSize = max(8, fontSize - 1) }
   @objc func normal(_ s: Any?) { fontSize = look.size }
   @objc func fullScreen(_ s: Any?) { window?.toggleFullScreen(s) }
+  /// A command for Vim, from any mode; the password is asked for in its strip
+  private func ex(_ command: String) {
+    window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()")
+    pty?.write(Data([0x1b]))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.pty?.write(Data([0x1c, 0x0e]) + Data(":\(command)\r".utf8)) }
+  }
+  @objc func lockNote(_ s: Any?) { ex("Lock") }
+  @objc func freeNote(_ s: Any?) { ex("Unlock") }
+  @objc func hideNote(_ s: Any?) { ex("Hide") }
   @objc func togglePreview(_ s: Any?) { preview.isHidden.toggle(); split.adjustSubviews(); layout() }
 }
 /// WebKit keeps its message handler alive; this keeps it from keeping the window
@@ -572,6 +581,9 @@ final class PlainWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHa
   @objc func smaller(_ s: Any?) { js("size(-1)") }
   @objc func normal(_ s: Any?) { js("size(0)") }
   @objc func toggleOutline(_ s: Any?) { js("outline()") }
+  @objc func lockNote(_ s: Any?) { js("lock()") }
+  @objc func freeNote(_ s: Any?) { js("free()") }
+  @objc func hideNote(_ s: Any?) { js("hide()") }
   @objc func fullScreen(_ s: Any?) { window?.toggleFullScreen(s) }
 }
 final class WeakReply: NSObject, WKScriptMessageHandlerWithReply {
@@ -728,7 +740,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDe
       top.submenu = m; bar.addItem(top); return m
     }
     _ = add("jot", [("About jot", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), nil, ("Hide jot", #selector(NSApplication.hide(_:)), "h"), nil, ("Quit jot", #selector(NSApplication.terminate(_:)), "q")])
-    _ = add("File", [("New Note", #selector(newNote), "n"), ("Notes…", #selector(listNotes), "o"), nil, ("Close", #selector(NSWindow.performClose(_:)), "w")])
+    _ = add("File", [("New Note", #selector(newNote), "n"), ("Notes…", #selector(listNotes), "o"), nil,
+                     ("Lock Note, or Close Locked Notes", #selector(JotWindow.lockNote), ""), ("Take the Lock Off…", #selector(JotWindow.freeNote), ""), ("Hide Note, or Show It Again", #selector(JotWindow.hideNote), ""), nil, ("Close", #selector(NSWindow.performClose(_:)), "w")])
     _ = add("Edit", [("Undo", #selector(PlainWindow.undoText), "z"), ("Redo", #selector(PlainWindow.redoText), "Z"), nil, ("Cut", #selector(PlainWindow.cutText), "x"), ("Copy", #selector(JotWindow.copyText), "c"), ("Paste", #selector(JotWindow.pasteText), "v"),
                      ("Select All", #selector(PlainWindow.selectAllText), "a"), nil, ("Find…", #selector(PlainWindow.findText), "f")])
     let view = add("View", [("Bigger", #selector(JotWindow.bigger), "+"), ("Smaller", #selector(JotWindow.smaller), "-"), ("Normal Size", #selector(JotWindow.normal), "0"), nil,

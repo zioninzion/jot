@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { Text } from '@codemirror/state';
 import { parseOutline } from './src/outline.js';
-import { FIND, render, escHtml } from './src/render.js';
+import { PRIVATE, render, escHtml } from './src/render.js';
 import { BOOK_ABBR, fetchVerses, noteRefs, rangesOf } from './src/bible.js';
 
 const FONTS = pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), 'fonts/')).href;
@@ -83,7 +83,7 @@ async function versesHtml(list, left) {
 /** One note as an <article>. verses: print the verses under each point; notes: false leaves out
  *  everything but the outline itself */
 export async function article(lines, title, { verses = false, notes = true } = {}) {
-  lines = lines.filter((l) => !FIND.test(l));
+  lines = lines.filter((l) => !PRIVATE.test(l));
   const blocks = render(lines), refs = noteRefs(lines), { byLine } = parseOutline(Text.of(lines.length ? lines : ['']));
   const point = (i) => (byLine.get(i + 1)?.rank >= 10 ? byLine.get(i + 1) : null);
   const clean = (html) => html.replace(/<span class="cm-ref"[^>]*>([^<]*)<\/span>/g, (_, t) => whole(t).replace(/^([1-3]) /, '$1\u00a0').replace(/ (?=\d+(?::|$))/, '\u00a0'))

@@ -2,9 +2,10 @@ import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
 import { gestures, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { hidden, hide, isHiddenLine, keyring, locked, SHORTEST, shown } from './lock.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { target } from './links.js';
-import { FIND, render, escHtml } from './render.js';
+import { PRIVATE, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
@@ -61,9 +62,10 @@ let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
 let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
 
-const textOf = (path) => notes.get(path)?.text ?? '';
+const textOf = (path) => { const t = notes.get(path)?.text ?? ''; return edits.get(path)?.text ?? (locked(t) ? plain1.get(t) ?? '' : t); };
 const linesOf = (path) => textOf(path).split('\n');
 function setText(path, text) {
+  if (isLocked(path)) return setLocked(path, text);
   const n = notes.get(path) || { path, base: null, text: '' };
   if (n.text === text) return;
   if (n.text && (!n.dirty || !versions[path]?.length || Date.now() - versions[path][0].time > 60000)) snapshot(path);
@@ -73,6 +75,112 @@ function setText(path, text) {
   save('notes', { ...n });
   syncSoon();
 }
+
+/* ── locked notes (lock.js) ──
+   What the phone keeps of one, and sends, is the locked text. The key and the text that can be read are only in
+   memory: until "Close locked notes", or until the app is closed. */
+const ring = keyring();
+const plain1 = new Map(); // locked text -> what it says
+const edits = new Map(); // path -> {path, text, job}: typed, and being encrypted now
+/** Is it locked; a study note is when its message is */
+const isLocked = (path) => (notes.has(path) ? locked(notes.get(path).text) : isStudy(path) && locked(notes.get(messageOf(path))?.text ?? ''));
+const isShut = (path) => { const t = notes.get(path)?.text ?? ''; return locked(t) && !edits.has(path) && !plain1.has(t); };
+const titleAt = (path) => ed.titleOf(path, isShut(path) ? notes.get(path).text : textOf(path)).title;
+async function readLocked(texts) {
+  for (const t of texts) if (locked(t) && !plain1.has(t)) { const got = await ring.open(t).catch(() => null); if (got !== null) plain1.set(t, got); }
+}
+function setLocked(path, text) {
+  if (textOf(path) === text) return;
+  const n = notes.get(path), had = edits.get(path);
+  if (n) n.dirty = true; // so that a sync leaves it alone
+  if (had) { had.text = text; return; }
+  const p = { path, text };
+  edits.set(path, p);
+  p.job = (async () => {
+    for (;;) {
+      const now = p.text, was = notes.get(p.path)?.text ?? '', full = await ring.seal(ed.titleOf(p.path, now).title, now, was);
+      if (p.text !== now) continue; // typed meanwhile
+      plain1.delete(was); plain1.set(full, now);
+      edits.delete(p.path);
+      const to = notes.get(p.path) || { path: p.path, base: null };
+      Object.assign(to, { text: full, was: undefined, dirty: true, time: Date.now() });
+      notes.set(p.path, to); save('notes', { ...to }); syncSoon();
+      return;
+    }
+  })().catch((e) => { edits.delete(p.path); say('Not saved: ' + e.message); });
+}
+/** Runs it at once, or after the password was given */
+function unlocked(path, then) {
+  if (!isShut(path)) return then();
+  askPassword('Unlock', notes.get(path).text, async () => { await readLocked([...notes.values()].map((n) => n.text)); if (isShut(path)) say('This locked note is damaged; look for an earlier version'); else then(); });
+}
+/** sample: a locked note to try the password on; without one, a new password is made */
+function askPassword(title, sample, then) {
+  if (!globalThis.crypto?.subtle) return say('Locking needs the https address of jot');
+  const field = (name, hint) => `<input type="password" name="${name}" placeholder="${hint}" autocomplete="off" autocapitalize="off">`;
+  let busy = false;
+  const panel = sheet(title, `<p>${sample ? 'One password opens all locked notes.' : 'Choose a password. It will open all locked notes. If you forget it, nobody can open them.'}</p>${field('p', sample ? 'Password' : 'New password')}${sample ? '' : field('again', 'The same password again')}<div class="buttons"><button type="button" data-close>Cancel</button><button class="main">${title}</button></div>`, (f) => {
+    if (busy) return false;
+    const word = f.p.value;
+    if (!word) return false;
+    if (!sample && word.length < SHORTEST) { say(`At least ${SHORTEST} characters`); return false; }
+    if (!sample && word !== f.again.value) { say('The two passwords are not the same'); return false; }
+    busy = true;
+    (sample ? ring.unlock(word, sample) : ring.start(word).then(() => true)).then((ok) => {
+      busy = false;
+      if (f !== form || $('#sheet').hidden) return;
+      if (!ok) { f.p.value = ''; return say('That is not the password'); }
+      closeSheet(); return then();
+    }).catch((e) => { busy = false; say(e.message); });
+    return false;
+  });
+  panel.p.focus({ preventScroll: true });
+}
+const lockedOne = () => [...notes.values()].find((n) => locked(n.text))?.text;
+const pairOf = (path) => (notes.has(messageOf(path)) ? withStudy(messageOf(path)) : [path]);
+/** Writes other text for a note and its study note in place of theirs, with no copy of the old on the phone */
+function replace(path, texts) {
+  for (const [p, text] of texts) {
+    const n = notes.get(p);
+    Object.assign(n, { text, was: undefined, dirty: true, time: Date.now() });
+    delete versions[p];
+    save('notes', { ...n });
+  }
+  save('kv', versions, 'versions'); syncSoon(100);
+  if (open === path) drawNote(); else if (!open) drawList();
+}
+function lockNote(path) {
+  if (messageOf(path) === 'ideas.md') return say('Ideas are added to this note, so it cannot be locked');
+  const go = async () => {
+    const texts = [];
+    for (const p of pairOf(path)) if (!isLocked(p)) { const t = textOf(p), full = await ring.seal(titleAt(p), t); plain1.set(full, t); texts.push([p, full]); }
+    replace(path, texts);
+    say('Locked');
+    sheet('Erase older versions too?', '<p>Older versions of this note can still be read in the history on your Mac and in iCloud. Erasing them cannot be undone.</p><div class="buttons"><button type="button" data-close>Keep them</button><button class="danger">Erase</button></div>', () => { queue({ op: 'erase', path }); say('They are erased at the next sync'); });
+  };
+  if (ring.ready()) go(); else askPassword('Lock', lockedOne(), go);
+}
+const freeNote = (path) => unlocked(path, () => sheet('Take the lock off?', '<p>This note can then be read without the password, on all your devices.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Take it off</button></div>', async () => {
+  await Promise.all([...edits.values()].map((p) => p.job));
+  await readLocked(pairOf(path).map((p) => notes.get(p).text));
+  if (pairOf(path).some(isShut)) return say('Its study note could not be opened, so nothing was changed');
+  replace(path, pairOf(path).map((p) => [p, textOf(p)]));
+  say('Not locked any more');
+}));
+async function closeLocked() {
+  await Promise.all([...edits.values()].map((p) => p.job));
+  ring.clear(); plain1.clear();
+  past.length = future.length = 0; box.value = '';
+  $('#doc').replaceChildren(); $('#mini').replaceChildren();
+  if (open && isShut(open)) { if (history.state?.open) history.back(); else show('home'); } else if (!open) drawList();
+  say('Locked notes are closed');
+}
+/* hidden notes: a study note is hidden with its message */
+const isHidden = (path) => { const n = notes.get(path), m = notes.get(messageOf(path)); return !!(n && about(n, 'hidden') || m && about(m, 'hidden')); };
+const hideNote = (path) => unlocked(path, () => {
+  const p = notes.has(messageOf(path)) ? messageOf(path) : path, on = !isHidden(path);
+  unlocked(p, () => { setText(p, hide(textOf(p), on)); if (open) drawNote(); else drawList(); say(on ? 'Hidden. The Hidden button above the list shows it' : 'Back in your lists'); });
+});
 
 /* ── how much is typed here, for :typing on the Mac ── */
 let typed = []; // runs the Mac does not have yet
@@ -108,6 +216,7 @@ async function sync() {
     const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, mark: short, changes, ideas: sentIdeas, typed: sentTyped, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
     const answer = await r.json();
+    if (ring.ready()) await readLocked(answer.notes.map((n) => n.text));
     if (answer.typed && sentTyped.length) { typed = typed.filter((t) => !sentTyped.includes(t)); keepTyped(); }
     apply(answer, sent);
     mark = answer.mark && !ops.length && ![...notes.values()].some((n) => n.dirty) ? answer.mark : '';
@@ -181,6 +290,9 @@ function apply(r, sent) {
     if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; n.was = undefined; save('notes', { ...n }); } continue; } // settled at the next sync
     const now = { path, text, base: rev, dirty: false, time: r.times[path] };
     notes.set(path, now); save('notes', { ...now });
+    // locked on another device: nothing that can be read stays here
+    if (locked(text) && versions[path]) { delete versions[path]; save('kv', versions, 'versions'); }
+    if (n && n.text !== text) plain1.delete(n.text);
     redraw = true;
   }
   for (const path of stale ? [] : r.gone) if (notes.has(path) && !notes.get(path).dirty) { notes.delete(path); drop('notes', path); redraw = true; }
@@ -190,11 +302,12 @@ function apply(r, sent) {
   speakers = r.speakers; save('kv', speakers, 'speakers');
   if (JSON.stringify(themes) !== JSON.stringify(r.themes)) { themes = r.themes; save('kv', themes, 'themes'); dress(); }
   if (!redraw) return;
+  if (open && isShut(open)) { writing = null; show('home'); say('That note was locked on another device'); }
   if (!$('#home').hidden) drawSoon();
   else if (writing) {
     // take over what came from the Mac unless something was typed meanwhile
-    const box = $('#text'), n = notes.get(writing);
-    if (n && !n.dirty && n.text !== box.value) { const at = movedTo(box.value, n.text, box.selectionStart); box.value = n.text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
+    const box = $('#text'), n = notes.get(writing), text = textOf(writing);
+    if (n && !n.dirty && text !== box.value) { const at = movedTo(box.value, text, box.selectionStart); box.value = text; box.setSelectionRange(at, at); past.length = future.length = 0; before = state(); refreshEditor(); }
   } else if (notes.has(open)) drawNote(); else show('home');
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { typing.end(); leave(); } else sync(); });
@@ -290,6 +403,7 @@ function show(name) {
   if (name === 'read') { writing = null; drawNote(); }
 }
 function go(path) {
+  if (isShut(path)) return unlocked(path, () => go(path));
   resetReader(); open = path;
   look.recent[path] = Date.now(); prefs();
   history.pushState({ open: path }, '');
@@ -302,18 +416,19 @@ document.querySelector('.back').onclick = () => { if (history.state?.open) histo
 function drawList() { drawRows(); drawChosen(); }
 /** After a sync: not under a finger that is swiping or choosing */
 function drawSoon() { if (touching) setTimeout(drawSoon, 300); else if (!$('#home').hidden) drawList(); }
-const known = new Map(); // path -> {text, and what was worked out from it: head, doc, refs}
+const known = new Map(); // path -> {text, and what was worked out from it: head, doc, refs, hidden}
 /** Kept for each note, as going through all of them each time the list is drawn takes long when there are many */
 function about(n, what) {
   let k = known.get(n.path);
   if (k?.text !== n.text) known.set(n.path, k = { text: n.text });
-  return (k[what] ||= {
+  return (k[what] ??= {
     head: () => {
       const t = ed.titleOf(n.path, n.text);
-      return { ...t, line: n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== t.title && !/^speakers?:/i.test(l)) };
+      return { ...t, line: locked(n.text) ? '' : n.text.slice(0, 1400).split('\n', 15).map(l => l.replace(/^\s*(?:#+|>|<)\s*/, '').trim()).find(l => l && l !== t.title && !/^speakers?:/i.test(l) && !isHiddenLine(l)) };
     },
     doc: () => noteDoc(n.path, n.text),
-    refs: () => refsOf(n.text),
+    refs: () => refsOf(shown(n.text)),
+    hidden: () => hidden(n.text),
   }[what]());
 }
 /** Before a search is typed, a little at a time, so that its first letters do not wait for all notes */
@@ -332,8 +447,8 @@ $('#find').addEventListener('focus', ready);
 const MOST = 150; // rows drawn at first
 let most = MOST, drawnFor = '';
 function drawRows() {
-  const { words: q, here } = where($('#find').value.trim()), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
-  const view = JSON.stringify([q, folder, loose, collection]);
+  const { words: q, here, hidden: asked } = where($('#find').value.trim()), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
+  const view = JSON.stringify([q, folder, loose, collection, veiled, asked]);
   if (view !== drawnFor) { drawnFor = view; most = MOST; }
   drawFolders();
   if (folder === null) return drawBin();
@@ -343,7 +458,7 @@ function drawRows() {
   const byName = folder && look.byName.includes(folder);
   for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
-    if (folder && !inDir(n.path, folder) || loose && dirOf(n.path) || !here(n.path)) continue;
+    if (folder && !inDir(n.path, folder) || loose && dirOf(n.path) || !here(n.path) || isHidden(n.path) !== (veiled || asked)) continue;
     let good = 0, at = 0;
     if (verse) { at = refLines(about(n, 'refs'), verse)[0]; if (!at) continue; }
     else if (q) {
@@ -355,7 +470,7 @@ function drawRows() {
   const found = rows.length;
   rows = rows.slice(0, most).map(({ n, good, at }) => {
     let hit = '';
-    if (at || good && !byTitle(good)) { const lines = n.text.split('\n'); hit = lines[at ? at - 1 : bestLine(q, lines)]?.trim() || ''; }
+    if (at || good && !byTitle(good)) { const lines = shown(n.text).split('\n'); hit = lines[at ? at - 1 : bestLine(q, lines)]?.trim() || ''; }
     const { title, who, line } = about(n, 'head'), subtitle = hit || line;
     const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
     const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
@@ -370,7 +485,7 @@ function drawRows() {
     $('#list').innerHTML = '<div class="none">' + (collection === 'Pinned' ? 'Swipe a note to the right and tap Pin to keep it here.' : 'Open a note to see it here.') + '</div>';
     return;
   }
-  $('#list').innerHTML = (q || collection || loose ? '' : tree()) + (rows.map((r) => r.html).join('') || `<div class="none">${q ? 'No note has that.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
+  $('#list').innerHTML = (q || collection || loose || veiled || asked ? '' : tree()) + (rows.map((r) => r.html).join('') || `<div class="none">${q ? 'No note has that.' : veiled ? 'No hidden notes.' : loose ? 'Every note is in a folder.' : folder ? 'Nothing here yet. The pencil starts a note in this folder.' : reached ? 'No notes yet.' : 'Your notes appear here after the first sync with your Mac.'}</div>`);
 }
 // with many notes, once the typing pauses: each search goes through all of them
 let finding;
@@ -464,8 +579,9 @@ function moveMany(list) {
   });
 }
 function shareMany(list) {
-  const order = rowsNow().map(keyOf).filter((p) => list.includes(p));
-  const title = order.length === 1 ? ed.titleOf(order[0], textOf(order[0])).title : folder || 'Notes';
+  const order = rowsNow().map(keyOf).filter((p) => list.includes(p)), shut = order.find(isShut);
+  if (shut) return unlocked(shut, () => shareMany(list));
+  const title = order.length === 1 ? titleAt(order[0]) : folder || 'Notes';
   const items = order.map((p) => ({ lines: linesOf(p), title: p.split('/').pop().replace(/\.md$/, '') }));
   sendFile(new File([webPage(items, title)], title.replace(/[/\\:]/g, '-').slice(0, 80) + '.html', { type: 'text/html' }))
     .then(doneChoosing, (e) => { if (e.name !== 'AbortError') say('Sharing unavailable'); });
@@ -495,6 +611,7 @@ $('#new').onclick = () => {
   doneChoosing();
   const d = new Date();
   if (folder === null) folder = '';
+  veiled = false;
   open = `${folder ? folder + '/' : ''}${day(d)}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.md`;
   history.pushState({ open }, '');
   resetReader(); write();
@@ -513,6 +630,7 @@ $('#idea').onclick = () => {
 
 /* ── folders, moving, deleting and the trash ── */
 let folder = ''; // the one shown; '' = all notes, null = the trash
+let veiled = false; // with folder '': only the hidden notes
 let loose = false; // with folder '': only the notes that are in none
 const dirOf = (p) => p.split('/').slice(0, -1).join('/');
 const leaf = (d) => d.split('/').pop();
@@ -533,7 +651,7 @@ $('#views').onclick = e => {
   const tab = e.target.closest('[data-view]');
   if (!tab) return;
   buzz();
-  collection = tab.dataset.view; folder = ''; loose = false; drawList(); $('#list').scrollTop = 0;
+  collection = tab.dataset.view; folder = ''; loose = veiled = false; drawList(); $('#list').scrollTop = 0;
 };
 function drawFolders() {
   const views = ['', 'Pinned', 'Recent', 'Questions'];
@@ -542,16 +660,18 @@ function drawFolders() {
     const active = v === collection && folder !== null;
     return `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}" data-view="${v}">${icon(['note','pin','clock','help'][i])}${v || 'Notes'}</button>`;
   }).join('');
-  const all = folders(), n = trashed().length;
+  const all = folders(), n = trashed().length, veils = [...notes.keys()].filter(isHidden).length;
   while (folder && !all.includes(folder)) folder = dirOf(folder);
   // the way to the open folder; the ones in it are in the list
   const chip = (d, on) => `<button type="button" data-dir="${escHtml(d)}"${on ? ' class="on"' : ''}${on && d ? ` aria-label="${escHtml(d)}, folder menu"` : ''}>${on || !d ? icon('folder') : ''}<span>${escHtml(d ? leaf(d) : 'All')}</span>${on && d ? icon('settings') : ''}</button>`;
   const way = ['', ...(folder || '').split('/').filter(Boolean).map((_, i, x) => x.slice(0, i + 1).join('/'))];
-  $('#folders').innerHTML = way.map((d) => chip(d, d === folder && !loose)).join(icon('chevron'))
+  $('#folders').innerHTML = way.map((d) => chip(d, d === folder && !loose && !veiled)).join(icon('chevron'))
     + (loose ? `${icon('chevron')}<button type="button" class="on" data-loose>${icon('note')}<span>Not in a folder</span></button>` : '')
+    + (veiled ? `${icon('chevron')}<button type="button" class="on" data-veiled>${icon('eye')}<span>Hidden</span></button>` : '')
     + `<button type="button" data-new>${icon('addFolder')}Folder</button>`
-    + (folder || loose ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
-  $('#find').placeholder = loose ? 'Search notes not in a folder' : folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
+    + (folder || loose || veiled || folder === null || !veils ? '' : `<button type="button" data-veiled>${icon('eye')}Hidden ${veils}</button>`)
+    + (folder || loose || veiled ? '' : `<button type="button" data-trash class="${folder === null ? 'on' : ''}">${icon('trash')}Trash${n ? ` ${n}` : ''}</button>`);
+  $('#find').placeholder = veiled ? 'Search hidden notes' : loose ? 'Search notes not in a folder' : folder ? `Search in ${leaf(folder)}` : 'Search notes or verses';
 }
 $('#folders').onclick = (e) => {
   const b = e.target.closest('button');
@@ -560,14 +680,15 @@ $('#folders').onclick = (e) => {
     return addFolder(folder || '');
   }
   if ('loose' in b.dataset) return;
+  if ('veiled' in b.dataset) { collection = ''; return enter('', false, true); }
   if (folder && b.dataset.dir === folder) return folderMenu(folder);
   collection = '';
   enter('trash' in b.dataset ? null : b.dataset.dir);
 };
-function enter(d, none = false) { doneChoosing(); folder = d; loose = none; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+function enter(d, none = false, veil = false) { doneChoosing(); folder = d; loose = none; veiled = veil; drawList(); $('#list').scrollTop = $('#folders').scrollLeft = 0; $('#folders .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 /** The folders in the open one, and in those: indented, with a line down from each to what it holds */
 function tree() {
-  const all = folders(), base = folder ? folder.split('/').length : 0, paths = [...notes.keys()];
+  const all = folders(), base = folder ? folder.split('/').length : 0, paths = [...notes.keys()].filter((p) => !isHidden(p));
   // the first time there are many folders they start closed, so that the notes below them are not far away
   if (!look.folded && all.length > 40) { look.folded = true; look.shut = all.filter((d) => all.some((x) => dirOf(x) === d)); prefs(); }
   const rows = all.filter((d) => (!folder || inDir(d, folder) && d !== folder) && !look.shut.some((x) => x !== d && x !== folder && inDir(d, x) && !inDir(folder, x)));
@@ -695,6 +816,7 @@ function relocate(names) {
   for (const [p, target] of Object.entries(names)) {
     if (!notes.has(p)) continue;
     const n = { ...notes.get(p), path: target };
+    if (edits.has(p)) { const e = edits.get(p); edits.delete(p); edits.set(e.path = target, e); }
     for (const map of [look.positions, look.recent, versions]) if (Object.hasOwn(map, p)) { map[n.path] = map[p]; delete map[p]; }
     look.pins = look.pins.map(x => x === p ? n.path : x);
     notes.delete(p); drop('notes', p);
@@ -716,7 +838,7 @@ function moveTo(path, dir, name = path.split('/').pop()) {
 }
 function discard(path) {
   const files = withStudy(path).map((p) => { const n = notes.get(p); return { path: p, base: n.base, ...(n.dirty ? { text: n.text } : {}), kept: n.text, time: n.time }; });
-  const start = textOf(path).slice(0, 3000);
+  const start = (notes.get(path)?.text ?? '').slice(0, 3000);
   for (const { path: key } of files) {
     delete look.recent[key]; delete look.positions[key]; delete versions[key];
     look.pins = look.pins.filter(p => p !== key);
@@ -760,7 +882,7 @@ function binSheet(id) {
   const t = trashed().find((x) => String(x.id) === id);
   if (!t) return;
   sheet(ed.titleOf(t.path, t.text).title, '<div class="fields words"></div><div class="buttons"><button type="button" data-do="gone" class="danger">Delete for good</button><button type="button" data-do="back" class="main">Restore</button></div>');
-  form.querySelector('.words').textContent = t.text;
+  form.querySelector('.words').textContent = locked(t.text) ? 'This note is locked.' : t.text;
   form.onclick = (e) => {
     const what = e.target.closest('[data-do]')?.dataset.do;
     if (!what) return;
@@ -774,7 +896,7 @@ function binSheet(id) {
 function drawNote() {
   const text = textOf(open), doc = $('#doc'), lines = text.split('\n');
   while (lines.length > 1 && !lines.at(-1).trim()) lines.pop();
-  $('#where').textContent = ed.titleOf(open, text).title;
+  $('#where').textContent = (isLocked(open) ? '🔒 ' : '') + titleAt(open);
   const frag = document.createDocumentFragment();
   for (const b of render(lines)) {
     const el = document.createElement('div');
@@ -894,7 +1016,7 @@ function ask({ block, kind = 'q' }) {
         let at = block;
         if (old) at = blocks(cur).find((b) => b.kind === old.kind && b.label === old.label && b.text === old.text && b.body.join('\n') === old.body.join('\n') && b.links.join() === old.links.join())?.line;
         if (old && !at) throw new Error('That question just changed on the Mac; try again');
-        setText(file, saveBlock(cur, { at, kind, text, links: links.length ? links : lost, body }, ed.titleOf(note, textOf(note)).title, now()).join('\n'));
+        setText(file, saveBlock(cur, { at, kind, text, links: links.length ? links : lost, body }, titleAt(note), now()).join('\n'));
         drawNote();
       } catch (e) { say(e.message); return false; }
     });
@@ -1244,7 +1366,7 @@ function menu(title, entries, cancel) {
     '</div><button type="button" data-close>Cancel</button>', undefined, cancel);
   for (const button of panel.querySelectorAll('[data-action]')) {
     const label = button.textContent;
-    const symbol = [['check','^Select'],['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['folder','Move|folder'],['list','[Oo]utline|Jump|^Sort'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
+    const symbol = [['check','^Select'],['trash','Trash'],['share','Share|Export|Copy'],['pin','[Pp]in'],['clock','history'],['find','Find|related'],['lock','[Ll]ock'],['eye','Hide|Show in lists'],['folder','Move|folder'],['list','[Oo]utline|Jump|^Sort'],['book','verse|footnote'],['expand','[Ff]ocus|Expand'],['compose','Edit|Rename'],['settings','Customize|controls']].find(([,pattern]) => new RegExp(pattern).test(label));
     if (/^Move.* to Trash$/.test(label)) button.classList.add('danger');
     if (symbol) button.insertAdjacentHTML('afterbegin', icon(symbol[0]));
   }
@@ -1370,7 +1492,7 @@ function verseMenu(text, line) {
     }],
     [look.marks.includes(text) ? 'Remove highlight' : 'Highlight reference', () => markVerse(text)],
     ['Find related notes', () => {
-      const rows = [...notes.values()].flatMap(n => {
+      const rows = [...notes.values()].filter((n) => !isHidden(n.path)).flatMap(n => {
         const hit = refLines(about(n, 'refs'), ref)[0];
         return hit ? [[about(n, 'head').title, () => { if (n.path !== open) go(n.path); jumpTo(hit); }]] : [];
       });
@@ -1451,8 +1573,8 @@ holdRows($('#list'), {
 function questions(q) {
   const all = [];
   for (const n of notes.values()) {
-    if (!isStudy(n.path)) continue;
-    const path = messageOf(n.path), title = ed.titleOf(path, textOf(path)).title;
+    if (!isStudy(n.path) || isShut(n.path) || isHidden(n.path)) continue;
+    const path = messageOf(n.path), title = titleAt(path);
     for (const b of blocks(linesOf(n.path))) {
       if (b.kind !== 'q' || b.body.join('').trim()) continue;
       const attr = notes.has(path) ? `data-path="${escHtml(path)}" data-question="${b.line}"` : `data-path="${escHtml(n.path)}"`;
@@ -1466,13 +1588,17 @@ function questions(q) {
 function noteMenu(path) {
   if (!notes.has(path)) return;
   const pinned = look.pins.includes(path);
-  menu(ed.titleOf(path, textOf(path)).title, [
+  menu(titleAt(path), [
     !open && collection !== 'Questions' && ['Select notes', () => choose1(rowsNow().find(r => keyOf(r) === path))],
     [pinned ? 'Unpin' : 'Pin note', () => pin([path], !pinned)],
     !isStudy(path) && ['Rename', () => renameNote(path)],
     !isStudy(path) && ['Move to a folder', () => moveSheet([path], d => moveTo(path, d))],
-    ['Version history', () => historySheet(path)],
-    ['Share or export', () => shareSheet(path)],
+    ['Version history', () => unlocked(path, () => historySheet(path))],
+    ['Share or export', () => unlocked(path, () => shareSheet(path))],
+    [isHidden(path) ? 'Show in lists again' : 'Hide from lists and searches', () => hideNote(path)],
+    !isLocked(path) && ['Lock with a password', () => lockNote(path)],
+    isLocked(path) && !isShut(path) && ['Close locked notes', closeLocked],
+    isLocked(path) && ['Take the lock off', () => freeNote(path)],
     open && ['Find in note', () => navigate(true)],
     open && ['Reading controls', () => $('#jump').click()],
     ['Move to Trash', () => sheet('Move to Trash?', '<p>You can restore this note from Trash.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="danger">Move to Trash</button></div>', () => remove(path))],
@@ -1507,7 +1633,8 @@ async function updateQuotes(stamp) {
 function insertQuote() {
   const rows = [...(library.rows || [])];
   // Include excerpts already inserted into local notes.
-  for (const { text } of notes.values()) {
+  for (const { text, path } of notes.values()) {
+    if (locked(text) || isHidden(path)) continue;
     let paras = [];
     for (const line of text.split('\n')) {
       const q = /^\s*>\s?(.*)/.exec(line)?.[1];
@@ -1527,7 +1654,7 @@ function insertQuote() {
 
 function snapshot(path) {
   const n = notes.get(path);
-  if (!n?.text || versions[path]?.[0]?.text === n.text) return;
+  if (!n?.text || locked(n.text) || versions[path]?.[0]?.text === n.text) return;
   const saved = versions[path] ||= [];
   saved.unshift({ text: n.text, time: Date.now() });
   saved.length = Math.min(saved.length,12);
@@ -1541,8 +1668,10 @@ async function historySheet(path) {
   const original = textOf(path);
   const panel = sheet('Version history', '<p>Checking the Mac…</p><div class="fields actions"></div><button type="button" data-close>Close</button>');
   const seen = new Set([original]);
-  const append = (rows, label) => {
-    for (const { time, text } of rows) {
+  const append = async (rows, label) => {
+    for (const { time, text: kept } of rows) {
+      const text = await ring.open(kept).catch(() => null);
+      if (text === null) continue; // locked with another password
       if (seen.has(text)) continue;
       seen.add(text);
       const button = document.createElement('button');
@@ -1559,9 +1688,9 @@ async function historySheet(path) {
       button.type = 'button'; panel.querySelector('.fields').append(button);
     }
   };
-  append(versions[path] || [],'Phone');
+  await append(versions[path] || [],'Phone');
   try {
-    append(await api('history',{path}), 'Mac');
+    await append(await api('history',{path}), 'Mac');
     panel.querySelector('p').textContent = seen.size > 1 ? 'Choose a version to preview.' : 'No earlier versions yet.';
   } catch { panel.querySelector('p').textContent = 'Only phone history is available offline.'; }
 }
@@ -1573,7 +1702,7 @@ async function sendFile(file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 function shareSheet(path) {
-  const lines = linesOf(path).filter(l => !FIND.test(l)), title = ed.titleOf(path, textOf(path)).title;
+  const lines = linesOf(path).filter(l => !PRIVATE.test(l)), title = titleAt(path);
   const filename = title.replace(/[/\\:]/g, '-').slice(0,80);
   const share = file => sendFile(file).catch(e => { if (e.name !== 'AbortError') say('Sharing unavailable'); });
   menu('Share or export', [
@@ -1677,7 +1806,7 @@ document.addEventListener('keydown', e => {
     '/':() => navigate(true), 'Cmd-f':() => navigate(true), i:edit, A:edit, 'Cmd-o':click('.back'), gl:click('.back'),
     go:study, gr:() => {
       if (!ref()) return say('Select a line with a reference');
-      collection = ''; folder = ''; loose = false; $('#find').value = ref(); $('.back').click();
+      collection = ''; folder = ''; loose = veiled = false; $('#find').value = ref(); $('.back').click();
     },
     ga:() => visit('q'), gA:() => visit('s'), gy:() => shareSheet(open), 'g?':tutorial,
     gs:tool('Speaker'), gS:tool('Speaker'), gh:tool('Hymn'), gR:tool('Reading'), gn:tool('Note ¹'), gd:tool('Date'), Q:tool('Quote'),

@@ -128,6 +128,20 @@ In the web page, click a heading or a point to close or open what is under it. *
 
 A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with its license.
 
+## Locked and hidden notes
+
+**Lock** encrypts a note, and its study note, with a password: `l` in the notes list or `:Lock` in Vim, **File → Lock Note** in the Mac app, `•••` on the phone. One password opens all locked notes, and giving it once opens them all until `:Lock` (**Close locked notes** on the phone) or until that window or the app is closed. Nobody can recover a forgotten password, or the notes. `:Unlock` takes the lock off for good.
+
+- What stays readable is the name of the note and its folder, that it is locked and hidden, its dates and about how long it is. The text is not in the file, the search index, iCloud or on the phone, so searches find a locked note by its title only.
+- Older versions from before it was locked stay in the version history and the iCloud copy. jot asks each time whether to erase them; `jot erase NAME` does it later. This rewrites the history on that Mac and cannot be undone. It does not reach another Mac's own history (run it there too), Time Machine, or what iCloud keeps of deleted files.
+- When a locked note changes in two places at once, jot can put the changes together only where it is unlocked, in Vim or the Mac app. Otherwise both versions are kept. A change that was made to it elsewhere before that device knew of the lock is kept beside it as a note that is not locked.
+- Every device needs a version of jot that knows locked notes. An older one shows the encrypted text; do not change it there.
+- `ideas.md` cannot be locked, as ideas are added to it from outside.
+
+The encryption is AES-256-GCM, with a key made from the password by PBKDF2 (SHA-256, 600,000 rounds); see `src/lock.js`. While a note is open, its text is in the memory of Vim, the preview or the app, and text you copy goes to the clipboard.
+
+**Hide** only leaves a note out of lists and searches: `x` in the notes list, `:Hide`, **File → Hide Note**, or `•••` on the phone. `H` in the list, the **Hidden** button on the phone, or a search for `is:hidden` shows the hidden notes. It is the line `Hidden: yes` in the note, which is left out of what you print and share. Anyone can still open the file.
+
 ## Trash
 
 Deleting a note (`d` in the notes list, or `Space` on several and then `d`; `•••` on the phone) moves it, with its study note, to `.trash` in the notes folder. After 30 days (`JOT_TRASH_DAYS`) it is deleted for good, when `jot` starts or by the phone server. `jot trash`, or `t` in the notes list, shows what is there: `Enter` brings a note back, `D` deletes it now, `E` empties the trash. Older versions stay in the version history (`.git` in the notes folder and its iCloud copy) even then.
@@ -295,6 +309,7 @@ hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
 note-index.mjs  what was read from each note, kept in ~/Library/Caches/jot so that a search is quick
 links.mjs       opens what a link in a note leads to
+lock.mjs        locked notes: the key while they are open, and erasing old versions (src/lock.js: the format)
 find-notes.mjs  notes that mention a verse or have the words (note-search.mjs: what is searched in one)
 src/rank.js     the order of what every search finds
 app/            the Mac app (bin/app builds and opens it; term.html, src/term.js: its terminal half; test.swift: scripted runs)

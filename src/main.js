@@ -16,6 +16,7 @@ import { change, plain, plainKeys, putBelow } from './plain.js';
 import * as desk from './desk.js';
 import { linkAt, target } from './links.js';
 import { counter } from './typing.js';
+import { hidden as isHidden } from './lock.js';
 import { merge, movedTo } from './merge.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
@@ -266,11 +267,21 @@ async function saveNow() {
   if (changed) saving.set(note.id, rec);
   try {
     const got = changed && await put('notes', note);
+    if (got?.locked) mine.locked = true;
     if (desk.mac && got) takeIn(mine, got);
-    await put('kv', rec.state, 'state:' + mine.id);
+    // the text of a locked note is kept nowhere but in its file
+    if (mine.locked) await del('kv', 'state:' + mine.id); else await put('kv', rec.state, 'state:' + mine.id);
     mine.saved = true;
     forget(localStorage, note);
-  } catch (e) { if (cur === mine) dirty = true; else keep(localStorage, rec); msg('save failed: ' + e.message, 5000); }
+  } catch (e) {
+    if (cur === mine) dirty = true; else if (!mine.locked) keep(localStorage, rec);
+    if (desk.mac && cur === mine && /is locked/.test(e.message)) {
+      // locked on another device while it was being changed here
+      mine.locked = true;
+      if ($('#overlay').hidden && await askPassword(mine.id, 'This note was locked on another device. Unlock it to save what you wrote.')) scheduleSave(0);
+      else msg('not saved: this note is locked now', 8000);
+    } else msg('save failed: ' + e.message, 5000);
+  }
   if (saving.get(note.id) === rec) saving.delete(note.id);
   markDirty();
 }
@@ -300,6 +311,7 @@ async function lookAgain() {
   if (!mine.saved || dirty || saving.size) return;
   const got = await desk.notes.look(id).catch(() => null);
   if (cur !== mine || mine.id !== id || !got) { missing = 0; return; }
+  if (got.shut) { cur.deleted = true; newNote(); return msg('that note was locked elsewhere; open it again with your password', 8000); }
   if (!got.gone) { missing = 0; return takeIn(mine, got); }
   if (++missing < 2) return; // it may only be changing places
   missing = 0;
@@ -311,8 +323,8 @@ async function lookAgain() {
 /** When the page goes away: saves, and keeps a copy of what may not be saved in time */
 function leave() {
   if (cur.deleted) return;
-  for (const rec of saving.values()) keep(localStorage, rec);
-  if (dirty && (cur.saved || view.state.doc.toString().trim())) keep(localStorage, snapshot());
+  if (!cur.locked) for (const rec of saving.values()) keep(localStorage, rec);
+  if (dirty && !cur.locked && (cur.saved || view.state.doc.toString().trim())) keep(localStorage, snapshot());
   if (dirty || cur.saved) saveNow();
 }
 
@@ -342,17 +354,96 @@ async function openNote(id) {
   if (id === cur.id) return;
   await saveNow();
   await maybeDropEmpty();
-  const [n, st] = await Promise.all([get('notes', id), get('kv', 'state:' + id)]);
+  await showNote(id);
+}
+async function showNote(id) {
+  let [n, st] = await Promise.all([get('notes', id), get('kv', 'state:' + id)]);
+  if (n?.shut) {
+    if (!await askPassword(id)) { if (!cur.saved) newNote(); return; }
+    n = await get('notes', id);
+  }
   if (!n) { if (!cur.saved) newNote(); return msg('note not found'); }
   let state;
   try {
     state = st && st.json && st.json.doc === n.text ? EditorState.fromJSON(st.json, { extensions: extensions() }, { history: historyField }) : makeState(n.text);
   } catch { state = makeState(n.text); }
-  cur = { id, created: n.created, saved: true };
+  cur = { id, created: n.created, saved: true, locked: n.locked, hidden: n.hidden };
   showState(view, state);
   if (st && st.folds && st.folds.length) view.dispatch({ effects: st.folds.filter((f) => f.to <= state.doc.length).map((f) => foldEffect.of(f)) });
   afterLoad();
   view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) });
+}
+
+/* ── locked and hidden notes, in the Mac app: lock.mjs has the key, this page only the text ── */
+/** A question over the page. fields: [placeholder, ...] for passwords; resolves to what was typed, or null */
+function askFor(text, fields, button) {
+  return new Promise((done) => {
+    const inputs = fields.map((placeholder) => h('input', { class: 'pal-in', type: 'password', placeholder, autocomplete: 'off' })), note = h('div', { class: 'pal-foot' }, text);
+    const form = h('form', { class: 'pal' }, note, ...inputs, h('div', { class: 'pal-foot' }, h('button', { type: 'submit' }, button)));
+    let got = null;
+    form.addEventListener('submit', (e) => { e.preventDefault(); got = inputs.map((i) => i.value); closeOverlay(); });
+    form.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); } });
+    openOverlay(form, () => done(got));
+    focusLater(inputs[0]);
+  });
+}
+/** Asks for the password if it is not known yet: for this note, or to lock it. False when it was not given */
+async function askPassword(id, why = '') {
+  const { ready, first } = await desk.state(id);
+  if (ready) return true;
+  let text = first ? 'Choose a password. It opens all locked notes. If you forget it, nobody can open them.' : why || 'This note is locked.';
+  for (;;) {
+    const got = await askFor(text, first ? ['New password', 'The same password again'] : ['Password'], first ? 'Lock' : 'Unlock');
+    if (!got || !got[0]) return false;
+    if (first && got[0] !== got[1]) { text = 'They were not the same. Choose a password.'; continue; }
+    try { if (await desk.unlock(id, got[0])) return true; text = 'That is not the password.'; } catch (e) { text = e.message; }
+  }
+}
+const lockable = () => {
+  if (!desk.mac) msg('notes are locked and hidden in jot on the Mac and on the phone');
+  else if (!cur.saved) msg('write something first');
+  return desk.mac && cur.saved;
+};
+/** After its file was changed by lock.mjs: read again, with nothing kept of the text before */
+async function openAgain() {
+  const { id } = cur;
+  desk.notes.forget(id);
+  await del('kv', 'state:' + id);
+  cur = blank();
+  await showNote(id);
+}
+async function lockNote() {
+  await saveNow();
+  if (!lockable()) return;
+  if (cur.locked) {
+    await desk.close();
+    cur = blank(); showState(view, makeState('')); afterLoad();
+    return msg('locked notes are closed; open one with your password');
+  }
+  const { id } = cur;
+  if (!await askPassword(id, 'One password opens all locked notes.') || cur.id !== id) return;
+  try {
+    const { old } = await desk.lock(id);
+    await openAgain();
+    if (old && confirm(`Locked. ${old === 1 ? 'An older version' : `${old} older versions`} of it can still be read in the version history on this Mac and in iCloud. Erase ${old === 1 ? 'it' : 'them'} too? This cannot be undone.`)) { msg('erasing…', 60000); msg('locked; ' + await desk.erase(id), 5000); }
+    else msg('locked');
+  } catch (e) { msg(e.message, 5000); }
+}
+async function freeNote() {
+  await saveNow();
+  if (!lockable()) return;
+  if (!cur.locked) return msg('this note is not locked');
+  if (!confirm('Take the lock off this note for good? Anyone with the notes folder can read it then.')) return;
+  try { await desk.free(cur.id); await openAgain(); msg('this note is not locked any more'); } catch (e) { msg(e.message, 5000); }
+}
+async function hideNote() {
+  await saveNow();
+  if (!lockable()) return;
+  try {
+    const on = await desk.hide(cur.id, !isHidden(view.state.doc.toString()));
+    await openAgain();
+    msg(on ? 'hidden from the list and searches; type is:hidden in the notes list to see it' : 'this note is in the list again', 5000);
+  } catch (e) { msg(e.message, 5000); }
 }
 
 async function maybeDropEmpty() {
@@ -559,7 +650,7 @@ async function notesPalette(initial = '') {
     placeholder: 'Open note…  (Enter open · Ctrl-N new · Ctrl-D delete)',
     initial,
     empty: 'no notes yet — just start typing',
-    foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete',
+    foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete' + (desk.mac ? ' · <b>is:hidden</b> hidden notes' : ''),
     items: async (q) => {
       const found = desk.mac ? (await desk.notes.find(q)).filter((n) => !gone.has(n.id)).map((item) => ({ item })) : q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
       return found
@@ -1068,6 +1159,9 @@ function setupVim() {
   ex('buffers', 'buffers', () => notesPalette());
   ex('notes', 'notes', () => notesPalette());
   ex('rmnote', 'rmn', deleteNote);
+  ex('Lock', 'Lock', lockNote);
+  ex('Unlock', 'Unlock', freeNote);
+  ex('Hide', 'Hide', hideNote);
   ex('plain', 'plain', () => { setVim(false); msg('click and type — Settings → Editing brings Vim back', 5000); });
   ex('outline', 'outl', () => toggleOutline());
   ex('fs', 'fs', toggleFullscreen);
@@ -1188,6 +1282,7 @@ async function startMac() {
   // what app/jot.swift calls for its menu
   window.jotMac = {
     saved, switchToVim, notes: () => notesPalette(), settings: settingsPanel, help: () => showHelp(), outline: () => toggleOutline(),
+    lock: lockNote, free: freeNote, hide: hideNote,
     undo: () => undo(view), redo: () => redo(view), all: () => { view.focus(); selectAll(view); }, find: () => openSearchPanel(view),
     size: (n) => { S.size = n ? Math.min(48, Math.max(10, S.size + n)) : DEFAULTS.size; applySettings(); },
   };

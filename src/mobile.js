@@ -44,7 +44,8 @@ export function gestures(el, { hold, swipe, double }) {
  *  a swipe to the right uncovers the left ones. Falsy: this row stays put */
 export function swipeRows(el, sides) {
   let drag, shown, suppress = 0;
-  const slide = (row, x) => { row.style.transform = x ? `translateX(${x}px)` : ''; row.style.setProperty('--slid', x + 'px'); };
+  // the row stays where it is and cuts off what leaves it; all that is in it moves (phone.css)
+  const slide = (row, x) => row.style.setProperty('--slid', x + 'px');
   function shut() {
     const row = shown; shown = null;
     if (!row) return;
@@ -90,7 +91,7 @@ export function swipeRows(el, sides) {
       else { shut(); drag.row.widths = fill(drag.row, lists); }
       drag.width = drag.row.widths;
       drag.on = true; shown = drag.row;
-      drag.row.classList.add('sliding'); drag.row.style.transition = 'none';
+      drag.row.classList.add('sliding', 'dragged');
       try { el.setPointerCapture(e.pointerId); } catch { /* the finger is already up */ }
     }
     const x = drag.base + dx;
@@ -104,7 +105,7 @@ export function swipeRows(el, sides) {
     const d = drag; drag = null;
     if (!d?.on) return;
     suppress = Date.now() + 400;
-    d.row.style.transition = '';
+    d.row.classList.remove('dragged');
     const width = d.width[d.at > 0 ? 'left' : 'right'], outward = d.way * d.at >= 0;
     if (e.type === 'pointercancel' || !width || Math.abs(d.at) < width * (outward ? .3 : .8)) { shown = d.row; return shut(); }
     shown.offset = Math.sign(d.at) * width;

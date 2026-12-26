@@ -187,15 +187,13 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone .row:has(.excerpt) { display:flex; align-items:center; gap:12px; }
   .phone .row:has(.excerpt)::before { left:52px; }
   .phone .row:active { background:var(--tint); transform:scale(.988); }
-  /* swiped aside: the buttons hang beside the row and come along with it */
+  /* swiped aside: the buttons hang beside what is in the row and come along with it. The row itself does not move, so
+     that its edge and round corners always hold them in, however quick the swipe */
   .phone #list { overflow-x:hidden; overflow-x:clip; }
   .phone .row.sliding, .phone .row.sliding:active { background:var(--panel); }
-  /* straight where it meets the buttons, first and last rows too, until it is back; the list keeps its round corners from the clip below */
-  .phone #list .row:has(> .slot) { border-radius:0; transition:transform .21s cubic-bezier(.2,.9,.3,1), clip-path .21s cubic-bezier(.2,.9,.3,1), background-color .16s; }
-  /* what slides stays inside the row's own place in the list, round corners too */
-  .phone .row:has(> .slot) { --top:0px; --end:0px; clip-path:inset(0 var(--slid,0px) 0 calc(-1 * var(--slid,0px)) round var(--top) var(--top) var(--end) var(--end)); }
-  .phone .row:is(:first-child,.tree + .row):has(> .slot) { --top:24px; }
-  .phone .row:is(:last-child,:has(+ .none)):has(> .slot) { --end:24px; }
+  .phone #list .row:has(> .slot) { overflow:hidden; transform:none; transition:background-color .16s; }
+  .phone .row:has(> .slot) > * { transform:translateX(var(--slid,0px)); transition:transform .21s cubic-bezier(.2,.9,.3,1); }
+  .phone .row.dragged:has(> .slot) > * { transition:none; }
   .phone .slot { position:absolute; top:0; bottom:0; display:flex; }
   .phone .slot.right { left:100%; }
   .phone .slot.left { right:100%; }

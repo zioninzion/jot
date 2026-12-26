@@ -205,11 +205,6 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone .slot button.danger { background:#c93a30; }
   .phone .slot button:active { transform:none; filter:brightness(.88); }
   .phone .slot .glyph { width:21px; height:21px; }
-  /* pulled further than the buttons are wide: the outer one goes on to the edge of the list (the row's clip ends it there) */
-  .phone .slot.right button:last-child, .phone .slot.left button:first-child { position:relative; }
-  .phone .slot.right button:last-child::after, .phone .slot.left button:first-child::after { content:''; position:absolute; top:0; bottom:0; width:100vw; background:inherit; }
-  .phone .slot.right button:last-child::after { left:calc(100% - 1px); }
-  .phone .slot.left button:first-child::after { right:calc(100% - 1px); }
   .phone .row.held { background:var(--tint); transform:scale(.988); }
   /* choosing several */
   .phone .choosing h1 { font-size:26px; line-height:40px; white-space:nowrap; }

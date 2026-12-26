@@ -93,9 +93,11 @@ export function swipeRows(el, sides) {
       drag.row.classList.add('sliding'); drag.row.style.transition = 'none';
       try { el.setPointerCapture(e.pointerId); } catch { /* the finger is already up */ }
     }
-    const x = drag.base + dx, most = drag.width[x > 0 ? 'left' : 'right'], over = Math.abs(x) - most;
+    const x = drag.base + dx;
     drag.way = e.clientX - (drag.last ?? drag.x); drag.last = e.clientX;
-    drag.at = Math.sign(x) * (over > 0 ? most + (most ? over * .2 : 0) : Math.abs(x));
+    // it stops where the buttons end, and comes back as soon as the finger does
+    drag.at = Math.max(-drag.width.right, Math.min(drag.width.left, x));
+    drag.base += drag.at - x;
     slide(drag.row, drag.at);
   });
   function end(e) {

@@ -15,6 +15,7 @@ import { find } from './note-index.mjs';
 import { change, hash, read } from './notes.mjs';
 import { record } from './typing.mjs';
 import { titleOf } from './src/edit.js';
+import { follow } from './links.mjs';
 import { escHtml } from './src/render.js';
 import { NOTES, inside, isNote, purge, put as toTrash } from './trash.mjs';
 import { searchFields } from './volumes.mjs';
@@ -82,6 +83,7 @@ export const ops = {
     await writeFile(file, `<!doctype html><meta charset="utf-8"><title>Searching…</title><form method="post" accept-charset="utf-8" action="https://www.ministrybooks.org/search/">${fields}</form><script>document.forms[0].submit()</script>`);
     run('/usr/bin/open', [file]);
   },
+  link: async ({ to }) => { const { error, path } = await follow(to); if (error) throw new Error(error); return { path }; },
   typed: ({ runs }) => record(runs, 'click'),
   reveal: async ({ path }) => { run('/usr/bin/open', path && await read(path) !== null ? ['-R', join(NOTES, path)] : [NOTES]); },
 };

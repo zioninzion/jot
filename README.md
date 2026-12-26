@@ -146,6 +146,8 @@ To attach a note to a word, press `Ctrl-F` after typing it, or `gn` with the cur
 
 In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `Enter` again clears it for a note. On an empty point, `Tab` / `Shift-Tab` move it down / up a level. `Ctrl-J` starts the next point from a note line, and from normal mode too. In normal mode `]]` and `[[` go to the next and previous point (`3]]` three on). `gp` goes to a point by its number: `gpII.B.3`. The cursor goes along as you type and stops there once no longer number begins that way; `Enter` stops earlier, `Esc` goes back. (Vim's own `gp`, a kind of paste, is not available in notes.)
 
+**Links.** Besides web links, a note can link to another note, `[Week 1](Classes/Week%201.md)` (its path from the top of the notes folder), to one in Apple Notes, `[Packing](applenotes:note/ID)`, and to a document on the Mac, `[Outline](~/Documents/outline.pdf)`. Write a space as `%20`. `gx` opens the link under the cursor, or the next in the line; so does a click in the preview, and Cmd-click where you type without Vim. Documents open only from the folder that `originals` in `local.json` names. On the phone, links to notes and to Apple Notes open; documents are only on the Mac.
+
 `gl` shows the same list inside Vim: `Enter` opens, `/` finds, `n` starts a new note, `r` renames, `m` moves to a folder inside the notes folder, `h` shows earlier versions and brings one back, `d` deletes it, after asking (see Trash below), `t` shows the trash. `gr` lists the notes that mention the verse at the cursor.
 
 `gy` shares the note: `c` copies it formatted, `h` saves a web page (an HTML file) in Downloads, `p` a PDF (see Printing below). `:keys` turns the line of keys at the bottom off or on.
@@ -284,6 +286,7 @@ library.mjs     quote search for the Vim picker
 hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
 note-index.mjs  what was read from each note, kept in ~/Library/Caches/jot so that a search is quick
+links.mjs       opens what a link in a note leads to
 find-notes.mjs  notes that mention a verse or have the words (note-search.mjs: what is searched in one)
 src/rank.js     the order of what every search finds
 app/            the Mac app (bin/app builds and opens it; term.html, src/term.js: its terminal half; test.swift: scripted runs)

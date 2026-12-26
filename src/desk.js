@@ -75,3 +75,4 @@ export const addQuote = (text, cite) => ask('addQuote', { paras: text.split('\n'
 export const ministry = (q) => ask('ministry', { q });
 export const typed = (runs) => ask('typed', { runs });
 export const reveal = (path) => ask('reveal', { path });
+export const link = (to) => ask('link', { to });

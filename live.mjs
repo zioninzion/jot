@@ -11,6 +11,7 @@ import { searchLibrary } from './library.mjs';
 import { findHymns, hymnOnLine, hymnText, hymnUrl } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
 import { findVolumes, readFind, searchFields } from './volumes.mjs';
+import { follow } from './links.mjs';
 import { escHtml } from './src/render.js';
 
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), 'dist');
@@ -37,6 +38,12 @@ const server = createServer(async (req, res) => {
     const p = new URL(req.url, 'http://x').searchParams, line = Number(p.get('line')), column = Number(p.get('column') ?? NaN);
     if (path === '/toc') console.log('{"toc":1}'); else if (Number.isInteger(line) && line > 0) 
       console.log(JSON.stringify({ goto: line, ...(Number.isInteger(column) && column >= 0 && { column, insert: +(p.get('insert') === '1') }) }));
+    res.writeHead(204); return res.end();
+  }
+  if (path === '/link') { // to another note, Apple Notes or a file
+    if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
+    const r = await follow(new URL(req.url, 'http://x').searchParams.get('to') || '');
+    if (r.error) console.log(JSON.stringify({ error: r.error })); else if (r.note) console.log(JSON.stringify({ edit: r.note }));
     res.writeHead(204); return res.end();
   }
   if (path === '/hymn') { // the link on a Hymn: line

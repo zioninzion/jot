@@ -86,7 +86,9 @@ endfunction
 function! s:OnUrl(ch, url) abort
   if a:url[0] ==# '{'
     let l:res = json_decode(a:url)
-    if has_key(l:res, 'open')
+    if has_key(l:res, 'edit')
+      call s:EditNote(l:res.edit)
+    elseif has_key(l:res, 'open')
       call job_start(['open', l:res.open])
     elseif has_key(l:res, 'quotes')
       call s:OpenQuotes(l:res)
@@ -654,6 +656,7 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gB <Cmd>call <SID>Verses(1)<CR>
   nnoremap <buffer> <silent> gr <Cmd>call <SID>NotesHere()<CR>
   nnoremap <buffer> <silent> gl <Cmd>call <SID>Notes('')<CR>
+  nnoremap <buffer> <silent> gx <Cmd>call <SID>Follow()<CR>
   nnoremap <buffer> <silent> gf <Cmd>call <SID>Finds()<CR>
   nnoremap <buffer> <silent> gn <Cmd>call <SID>Note()<CR>
   inoremap <buffer> <silent> <C-F> <C-]><Cmd>call <SID>Note()<CR>
@@ -3308,7 +3311,7 @@ let s:shortcuts = [
       \ ['K', 'verses and footnotes'], ['gb', 'this point''s verses in the preview'], ['gB', 'all verses in the preview'],
       \ ['gO', 'only the outline in the preview'], ['gC', 'outline beside the preview'], ['gp', 'go to a point: gpII.B.3'],
       \ [']]', 'next point'], ['[[', 'previous point'], ['zn', 'fold this point''s notes'], ['zN', 'fold all notes'], ['zM', 'fold all'], ['zR', 'open all'],
-      \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'],
+      \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'], ['gx', 'open the link'],
       \ ['gy', 'share'], ['g?', 'the keys'],
       \ ['Enter', 'next point, while typing'], ['Tab', 'point down a level, while typing'], ['Shift-Tab', 'point up a level, while typing'],
       \ ['Ctrl-J', 'start a new point'], ['Ctrl-D', 'paragraph at the left margin, while typing'], ['Ctrl-L', 'verses'],
@@ -4086,6 +4089,7 @@ let s:help = [
       \ '  Q        find a quote: words, or nee / lee / ls + words',
       \ '  gQ       insert the copied quote         gf  quotes to find later',
       \ '  gl       your notes: find, move, delete…      gr  with this verse',
+      \ '  gx       open the link: a note, Apple Notes, a file, the web',
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
       \ '  ]]  [[   to the next, previous point   Ctrl-J  start a new one',
       \ '  gp       to a point by its number: gpII.B.3',
@@ -4384,6 +4388,41 @@ function! s:OpenWords(hymn) abort
         \ 'filter': function('s:ScrollKey')})
   " it comes from the server's answer, with no key pressed
   call s:Room()
+endfunction
+
+" A link in a note: the one under the cursor, else the next in the line, else its last (links.mjs)
+function! s:Follow() abort
+  let [l:line, l:col, l:at, l:to] = [getline('.'), col('.') - 1, 0, '']
+  while 1
+    let l:m = matchstrpos(l:line, '\[[^]]\+\](\zs[^) \t]\+\ze)\|https\?://[^ \t<>)]\+', l:at)
+    if l:m[1] < 0
+      break
+    endif
+    let [l:to, l:at] = [l:m[0], l:m[2]]
+    if l:at >= l:col
+      break
+    endif
+  endwhile
+  if l:to ==# ''
+    call s:Warn('no link in this line')
+    return
+  endif
+  silent! let l:res = json_decode(system('node ' . shellescape(s:root . '/links.mjs') . ' ' . shellescape(l:to) . ' 2>/dev/null'))
+  if type(get(l:, 'res')) != v:t_dict
+    call s:Warn('node could not open the link')
+  elseif has_key(l:res, 'error')
+    call s:Warn(l:res.error)
+  elseif has_key(l:res, 'note')
+    call s:EditNote(l:res.note)
+  endif
+endfunction
+
+function! s:EditNote(path) abort
+  if mode() =~# '^[iR]'
+    stopinsert
+  endif
+  normal! m'
+  execute 'hide edit' fnameescape(a:path)
 endfunction
 
 function! s:Browse(url) abort

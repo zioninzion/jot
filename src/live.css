@@ -82,6 +82,7 @@ body.live.toc { padding-left: var(--toc); }
 #toc li .on i { color: var(--accent); }
 #toc .none { padding: 4px 10px; color: var(--dim); }
 
+.live a[data-to], .phone a[data-to] { color: var(--ref); cursor: pointer; text-decoration: underline; text-underline-offset: .2em; overflow-wrap: anywhere; }
 .live a.hymn { color: inherit; text-decoration: underline dotted color-mix(in srgb, var(--fg) 40%, transparent); text-underline-offset: .2em; }
 .live a.hymn:hover { color: var(--ref); }
 /* :cursor and :selection */

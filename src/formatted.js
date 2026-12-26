@@ -7,7 +7,8 @@ function para(b, tag = 'p', cls = '') {
   if (b.cls === 'fence') return '';
   if (b.cls === 'rule') return `<hr${as}>`;
   const css = [`margin:0 0 4px ${b.indent * 24}px`];
-  let html = b.html.replace(/<span class="cm-ref"[^>]*>([^<]*)<\/span>/g, '$1');
+  // a link that only works in jot is just its name to others
+  let html = b.html.replace(/<a data-to=[^>]*>(.*?)<\/a>/g, '$1').replace(/<span class="cm-ref"[^>]*>([^<]*)<\/span>/g, '$1');
   if (b.cls === 'h cm-ol1') css.push('font-size:20px', 'font-weight:bold');
   else if (/^h |cm-ol10\b|^speaker|^q$/.test(b.cls)) css.push('font-weight:bold');
   if (b.cls === 'quote') css.push('font-style:italic', 'color:#444');

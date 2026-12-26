@@ -238,6 +238,7 @@ export const lessons = [
     keys: [
       ['gl · :JotNotes', 'Open the list, or start filtered with :JotNotes grace. Move with j and k. Press / to search text or references, Enter to open. Titles come first, then the exact words, then notes with all the words.'],
       ['gr', 'List notes mentioning the reference under your cursor.'],
+      ['gx', 'Open the link under the cursor: another note, one in Apple Notes, a document or a web page.'],
       ['n · r · m', 'Create, rename or move to a folder. Tab completes folder names. A dot means the top folder.'],
       ['h · Enter · u', 'View earlier versions, restore a selected version and undo a restore.'],
       ['Space · d', 'Tick a note and advance. Delete selected notes or the highlighted note after confirmation.'],

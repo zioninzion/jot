@@ -14,6 +14,7 @@ import { abbrevExtension, byKey, rawPanel, loadAbbrevText, runVimLines, abbrevs 
 import { showState } from './vimstate.js';
 import { change, plain, plainKeys, putBelow } from './plain.js';
 import * as desk from './desk.js';
+import { linkAt, target } from './links.js';
 import { counter } from './typing.js';
 import { merge, movedTo } from './merge.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
@@ -213,6 +214,8 @@ const extensions = () => [
       const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
       if (pos == null) return false;
       const line = v.state.doc.lineAt(pos);
+      const to = linkAt(line.text, pos - line.from);
+      if (to) { e.preventDefault(); followLink(to); return true; }
       const r = refAt(line.text, pos - line.from);
       if (!r) return false;
       e.preventDefault();
@@ -329,6 +332,12 @@ function newNote() {
   afterLoad();
 }
 
+/** Cmd-click on a link: the web opens in the browser, the rest only where there is a notes folder */
+function followLink(to) {
+  if (target(to).web) return void window.open(to, '_blank', 'noreferrer');
+  if (!desk.mac) return msg('this link opens in jot on the Mac');
+  desk.link(to).then((r) => { if (r.path) return openNote(r.path); }).catch((e) => msg(e.message));
+}
 async function openNote(id) {
   if (id === cur.id) return;
   await saveNow();

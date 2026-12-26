@@ -3,6 +3,7 @@ import { icon, iconButton } from './glass.js';
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
 import { gestures, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { page as formatted, plain, webPage } from './formatted.js';
+import { target } from './links.js';
 import { FIND, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
@@ -818,7 +819,13 @@ function fold(lines) {
 }
 $('#page').onclick = (e) => {
   const ref = e.target.closest('.cm-ref'), st = e.target.closest('[data-block]'), mk = e.target.closest('.pt > .mk'), ln = e.target.closest('.ln');
-  if (e.target.closest('a')) return;
+  const a = e.target.closest('a');
+  if (a?.dataset.to) {
+    const { note, file } = target(a.dataset.to), same = (p) => p.normalize() === note.normalize();
+    if (note) { const path = [...notes.keys()].find(same); if (path) go(path); else say('That note is not here'); }
+    if (file) say('That file is on your Mac: open this link there');
+  }
+  if (a) return;
   if (ln) selectedLine = [...$('#doc').children].indexOf(ln) + 1;
   if (ref) return void verses(ref.dataset.ref || ref.textContent, selectedLine);
   if (st) return ask({ block: +st.dataset.block });

@@ -1,4 +1,5 @@
 // Turns note lines into one HTML block per line, so the preview maps 1:1 to Vim lines.
+import { HERE } from './links.js';
 import { Text } from '@codemirror/state';
 import { parseOutline } from './outline.js';
 import { findAllRefs, findRefs, refContext } from './bible.js';
@@ -13,6 +14,9 @@ function markRefs(text, ctx) {
   }
   return out + text.slice(at);
 }
+
+// a link to another note, Apple Notes or a file: what shows the page opens it
+const TO = new RegExp(String.raw`\[([^\]]+)\]\((${HERE})\)`, 'gi');
 
 /** ctx: the book and chapter that short references belong to, see refContext */
 export function inline(src, ctx) {
@@ -32,6 +36,7 @@ export function inline(src, ctx) {
     if (i % 2) { previous = "`"; return `<code>${escHtml(part.slice(1, -1))}</code>`; }
     const html = escHtml(part)
       .replace(/\[([^\]]+)\]\(((?:https?:|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+      .replace(TO, (_, name, to) => `<a data-to="${to}"${/^applenotes:/i.test(to) ? ` href="${to}"` : ''} role="link" tabindex="0">${name}</a>`)
       // marks for a note on that word: ¹, or ^1 as typed by hand
       .replace(/(?<=\S)[⁰¹²³⁴-⁹]+/g, (s) => `<sup>${s.normalize('NFKC')}</sup>`)
       .replace(/(?<=[^\s^])\^(\d{1,2})(?!\d)/g, '<sup>$1</sup>')
@@ -39,7 +44,8 @@ export function inline(src, ctx) {
       .replace(/(?<![\w*])\*(\S(?:[^*]*\S)?)\*(?![\w*])/g, '<em>$1</em>')
       .replace(/(?<!\w)_(\S(?:[^_]*\S)?)_(?!\w)/g, '<em>$1</em>');
     // mark references in text only, never inside a tag's attributes
-    return html.split(/(<[^>]+>)/).map((t, j) => (j % 2 ? t : prose(t))).join('');
+    let to = false; // the name of a note or a file stays as it is
+    return html.split(/(<[^>]+>)/).map((t, j) => { if (j % 2) { to = t.startsWith('<a data-to') || to && t !== '</a>'; return t; } return to ? t : prose(t); }).join('');
   }).join('');
 }
 

@@ -222,6 +222,14 @@ if (app) document.addEventListener('click', (e) => {
     goTo(first, true);
   }
 });
+const toLink = (e) => {
+  const a = e.target.closest?.('a[data-to]');
+  if (!a || e.type === 'keydown' && e.key !== 'Enter') return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  tell('/link?to=' + encodeURIComponent(a.dataset.to));
+};
+document.addEventListener('click', toLink, true);
+document.addEventListener('keydown', toLink, true);
 const tell = (path) => fetch(path, { method: 'POST', headers: { 'x-jot': '1' } }).catch(() => {});
 window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
 $('#toc').addEventListener('click', (e) => {

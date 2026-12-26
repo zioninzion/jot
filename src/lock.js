@@ -10,9 +10,17 @@
 //
 // A hidden note has the line "Hidden: yes" in it; when it is locked, that line is also outside the encrypted part.
 const LINE = /^jot-lock:1:(\d+):([\w+/=]+):([\w+/=]+):([\w+/=]+)[ \t]*\r?$/m;
-const SAYS = 'This note is locked. Open it in jot with your password; what is changed here by hand cannot be opened again.';
+const says = (word) => `This note is locked. Open it in jot with your ${word}; what is changed here by hand cannot be opened again.`;
 const ROUNDS = 600000, FEWEST = 100000, MOST = 10000000;
-export const SHORTEST = 6; // characters of a password
+// A PIN is a password of digits only. There are few of them to try, so its key takes longer to make. This number
+// of rounds is also how a locked note says that its password is a PIN, for the number pad on the phone.
+const PIN_ROUNDS = 3000000;
+export const SHORTEST = 6; // characters of a password, digits of a PIN
+const isPin = (password) => /^\d+$/.test(password);
+/** Why it cannot be the password, or '' */
+export const tooShort = (password) => (password.length >= SHORTEST ? '' : isPin(password) ? `a PIN needs at least ${SHORTEST} digits` : `a password needs at least ${SHORTEST} characters`);
+/** Is this locked note opened with a PIN */
+export const byPin = (text) => LINE.exec(text)?.[1] === String(PIN_ROUNDS);
 
 export const locked = (text) => /^jot-lock:1:/m.test(text);
 const HIDDEN = /^[ \t]*hidden:[ \t]*yes[ \t]*\r?$/i;
@@ -67,8 +75,8 @@ export function keyring() {
     },
     /** The first password, when no note is locked yet */
     async start(password) {
-      const salt = crypto.getRandomValues(new Uint8Array(16));
-      add(`${ROUNDS}:${b64(salt)}`, await derive(password, salt, ROUNDS));
+      const salt = crypto.getRandomValues(new Uint8Array(16)), rounds = isPin(password) ? PIN_ROUNDS : ROUNDS;
+      add(`${rounds}:${b64(salt)}`, await derive(password, salt, rounds));
     },
     /** The text of a locked note, or null while it is not unlocked. Other text as it is */
     async open(text) {
@@ -84,7 +92,7 @@ export function keyring() {
       if (!key) throw new Error('the note is locked; unlock it first');
       const [rounds, salt] = id.split(':'), iv = crypto.getRandomValues(new Uint8Array(12));
       const data = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text)));
-      return `🔒 ${title.replace(/^(?:🔒 )+/u, '').replace(/\s+/g, ' ')}\n${hidden(text) ? 'Hidden: yes\n' : ''}${SAYS}\njot-lock:1:${rounds}:${salt}:${b64(iv)}:${b64(data)}\n`;
+      return `🔒 ${title.replace(/^(?:🔒 )+/u, '').replace(/\s+/g, ' ')}\n${hidden(text) ? 'Hidden: yes\n' : ''}${says(+rounds === PIN_ROUNDS ? 'PIN' : 'password')}\njot-lock:1:${rounds}:${salt}:${b64(iv)}:${b64(data)}\n`;
     },
     clear() { keys.clear(); main = null; },
   };

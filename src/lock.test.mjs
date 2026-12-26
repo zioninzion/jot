@@ -12,7 +12,7 @@ Object.assign(process.env, { JOT_NOTES: NOTES, JOT_CACHE: join(top, 'cache'), JO
 mkdirSync(join(NOTES, 'home'), { recursive: true }); mkdirSync(join(top, 'icloud'));
 after(() => rmSync(top, { recursive: true, force: true }));
 
-const { hidden, hide, keyring, locked, shown } = await import('./lock.js');
+const { byPin, hidden, hide, keyring, locked, shown, tooShort } = await import('./lock.js');
 const { merge } = await import('./merge.js');
 const { titleOf } = await import('./edit.js');
 const { ops, erase } = await import('../lock.mjs');
@@ -48,6 +48,23 @@ test('a locked note opens with its password only, whatever is in it', async () =
   assert.equal(await a.open('Not locked\n'), 'Not locked\n');
 });
 
+test('a PIN: digits only, a slower key, and the note says that it is one', async () => {
+  const a = keyring(), b = keyring();
+  await a.start('314159');
+  const shut = await a.seal('T', SECRET), next = await a.seal('T', 'more', shut);
+  assert(byPin(shut) && byPin(next) && shut.includes('with your PIN;') && /^jot-lock:1:3000000:/m.test(next));
+  assert.equal(await b.unlock('314158', shut), false);
+  assert.equal(await b.unlock('314159', shut), true);
+  assert.equal(await b.open(shut), SECRET);
+  const k = keyring();
+  await k.start(PASS);
+  const word = await k.seal('T', SECRET);
+  assert(!byPin(word) && !byPin('Not locked') && word.includes('with your password;'));
+  assert.match(tooShort('31415'), /PIN needs at least 6 digits/);
+  assert.match(tooShort('a3141'), /6 characters/);
+  assert.equal(tooShort('314159') + tooShort('abcdef'), '');
+});
+
 test('hiding is a line in the note, seen on the locked note too', async () => {
   const on = hide('Title\nI. A point\n', true);
   assert.equal(on, 'Title\nI. A point\n\nHidden: yes\n');
@@ -77,7 +94,7 @@ test('locking: note and study note, with nothing of them in the index', async ()
   set('home/.plan.md.un~', SECRET);
   set('other.md', 'Another note\nEph 1:7\n');
   assert.equal((await find(NOTES, 'marmalade')).found.length, 2);
-  assert.deepEqual(await ops.state({ path: shut }), { ready: false, first: true });
+  assert.deepEqual(await ops.state({ path: shut }), { ready: false, first: true, pin: false });
   await assert.rejects(ops.unlock({ password: 'short' }), /at least/);
   assert.equal(await ops.unlock({ password: PASS }), true);
   await ops.lock({ path: 'home/plan.study.md' });
@@ -95,7 +112,7 @@ test('locking: note and study note, with nothing of them in the index', async ()
 
 test('another program has to give the same password', async () => {
   ops.close();
-  assert.deepEqual(await ops.state({ path: 'other.md' }), { ready: false, first: false });
+  assert.deepEqual(await ops.state({ path: 'other.md' }), { ready: false, first: false, pin: false });
   assert.equal(await ops.unlock({ path: 'other.md', password: 'another one' }), false);
   await assert.rejects(ops.free({ path: shut }), /locked/);
   assert.equal(await ops.unlock({ path: 'other.md', password: PASS }), true);

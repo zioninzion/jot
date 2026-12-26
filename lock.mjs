@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { hide, keyring, locked, SHORTEST } from './src/lock.js';
+import { byPin, hide, keyring, locked, tooShort } from './src/lock.js';
 import { merge } from './src/merge.js';
 import { titleOf } from './src/edit.js';
 import { NOTES, inside, isNote, list as trashList, remove as trashRemove, undoOf } from './trash.mjs';
@@ -58,18 +58,19 @@ export const codec = {
 };
 
 export const ops = {
-  /** ready: no password is needed for this note, or to lock one; first: there is no password yet */
+  /** ready: no password is needed for this note, or to lock one; first: there is no password yet; pin: it is a PIN */
   async state({ path, text }) {
     const now = text || (path && isNote(path) ? await read(path) : null);
-    if (now !== null && locked(now)) return { ready: ring.ready(now), first: false };
+    if (now !== null && locked(now)) return { ready: ring.ready(now), first: false, pin: byPin(now) };
     if (ring.ready()) return { ready: true, first: false };
-    return { ready: false, first: await sample() === null };
+    const some = await sample();
+    return { ready: false, first: some === null, pin: some !== null && byPin(some) };
   },
   /** true, or false when it is not the password */
   async unlock({ path, text, password }) {
     const now = text || (path && isNote(path) ? await read(path) : null), on = now !== null && locked(now) ? now : await sample();
     if (on !== null) return ring.unlock(String(password), on);
-    if (String(password).length < SHORTEST) throw new Error(`the password needs at least ${SHORTEST} characters`);
+    if (tooShort(String(password))) throw new Error(tooShort(String(password)));
     await ring.start(String(password));
     return true;
   },

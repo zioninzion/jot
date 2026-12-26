@@ -130,7 +130,7 @@ A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with
 
 ## Locked and hidden notes
 
-**Lock** encrypts a note, and its study note, with a password: `l` in the notes list or `:Lock` in Vim, **File → Lock Note** in the Mac app, `•••` on the phone. One password opens all locked notes, and giving it once opens them all until `:Lock` (**Close locked notes** on the phone) or until that window or the app is closed. Nobody can recover a forgotten password, or the notes. `:Unlock` takes the lock off for good.
+**Lock** encrypts a note, and its study note, with a password: `l` in the notes list or `:Lock` in Vim, **File → Lock Note** in the Mac app, `•••` on the phone. The first time, you choose the password. It can be a **PIN**: digits only, 6 or more, and then the phone shows the number pad. The same one opens all locked notes, and giving it once opens them all until `:Lock` (**Close locked notes** on the phone) or until that window or the app is closed. Nobody can recover a forgotten password, or the notes. `:Unlock` takes the lock off for good.
 
 - What stays readable is the name of the note and its folder, that it is locked and hidden, its dates and about how long it is. The text is not in the file, the search index, iCloud or on the phone, so searches find a locked note by its title only.
 - Older versions from before it was locked stay in the version history and the iCloud copy. jot asks each time whether to erase them; `jot erase NAME` does it later. This rewrites the history on that Mac and cannot be undone. It does not reach another Mac's own history (run it there too), Time Machine, or what iCloud keeps of deleted files.
@@ -138,7 +138,7 @@ A PDF needs Chrome, Edge or Brave. Its font is TeX Gyre Schola, in `fonts/` with
 - Every device needs a version of jot that knows locked notes. An older one shows the encrypted text; do not change it there.
 - `ideas.md` cannot be locked, as ideas are added to it from outside.
 
-The encryption is AES-256-GCM, with a key made from the password by PBKDF2 (SHA-256, 600,000 rounds); see `src/lock.js`. While a note is open, its text is in the memory of Vim, the preview or the app, and text you copy goes to the clipboard.
+The encryption is AES-256-GCM, with a key made from the password by PBKDF2 (SHA-256, 600,000 rounds, 3,000,000 for a PIN); see `src/lock.js`. A PIN is quick to type but weak: someone who has the file can try all 6-digit PINs with a strong graphics card in minutes, and each digit more takes ten times as long. For what must stay secret even then, use a long password. To change from one to the other, take the lock off every note, quit jot everywhere (on the phone, **Close locked notes**), and lock them again. While a note is open, its text is in the memory of Vim, the preview or the app, and text you copy goes to the clipboard.
 
 **Hide** only leaves a note out of lists and searches: `x` in the notes list, `:Hide`, **File → Hide Note**, or `•••` on the phone. `H` in the list, the **Hidden** button on the phone, or a search for `is:hidden` shows the hidden notes. It is the line `Hidden: yes` in the note, which is left out of what you print and share. Anyone can still open the file.
 

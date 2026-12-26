@@ -2,7 +2,7 @@ import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
 import { gestures, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
-import { hidden, hide, isHiddenLine, keyring, locked, SHORTEST, shown } from './lock.js';
+import { byPin, hidden, hide, isHiddenLine, keyring, locked, shown, tooShort } from './lock.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { target } from './links.js';
 import { PRIVATE, render, escHtml } from './render.js';
@@ -114,26 +114,34 @@ function unlocked(path, then) {
   if (!isShut(path)) return then();
   askPassword('Unlock', notes.get(path).text, async () => { await readLocked([...notes.values()].map((n) => n.text)); if (isShut(path)) say('This locked note is damaged; look for an earlier version'); else then(); });
 }
-/** sample: a locked note to try the password on; without one, a new password is made */
-function askPassword(title, sample, then) {
+/** sample: a locked note to try the password on; without one, a new password is made, or a PIN: one of digits only,
+ *  typed on the number pad */
+function askPassword(title, sample, then, pin = !!sample && byPin(sample)) {
   if (!globalThis.crypto?.subtle) return say('Locking needs the https address of jot');
-  const field = (name, hint) => `<input type="password" name="${name}" placeholder="${hint}" autocomplete="off" autocapitalize="off">`;
+  const word = pin ? 'PIN' : 'password', other = pin ? 'password' : 'PIN';
+  const field = (name, hint) => `<input type="password" name="${name}" placeholder="${hint}" autocomplete="off" autocapitalize="off"${pin ? ' inputmode="numeric"' : ''}>`;
   let busy = false;
-  const panel = sheet(title, `<p>${sample ? 'One password opens all locked notes.' : 'Choose a password. It will open all locked notes. If you forget it, nobody can open them.'}</p>${field('p', sample ? 'Password' : 'New password')}${sample ? '' : field('again', 'The same password again')}<div class="buttons"><button type="button" data-close>Cancel</button><button class="main">${title}</button></div>`, (f) => {
+  const panel = sheet(title, `<p>${sample ? `One ${word} opens all locked notes.` : `Choose a ${word}${pin ? ' of 6 digits or more' : ''}. It will open all locked notes. If you forget it, nobody can open them.${pin ? ' A PIN is easier to guess than a password for someone who has your files.' : ''}`}</p>${field('p', sample ? (pin ? 'PIN' : 'Password') : `New ${word}`)}${sample ? '' : field('again', `The same ${word} again`)}${sample ? '' : `<button type="button" class="plain" data-other>Use a ${other} instead</button>`}<div class="buttons"><button type="button" data-close>Cancel</button><button class="main">${title}</button></div>`, (f) => {
     if (busy) return false;
-    const word = f.p.value;
-    if (!word) return false;
-    if (!sample && word.length < SHORTEST) { say(`At least ${SHORTEST} characters`); return false; }
-    if (!sample && word !== f.again.value) { say('The two passwords are not the same'); return false; }
+    const typed = f.p.value;
+    if (!typed) return false;
+    if (!sample) {
+      const wrong = pin && /\D/.test(typed) ? 'a PIN has digits only' : tooShort(typed) || (typed !== f.again.value ? `the two ${word}s are not the same` : '');
+      if (wrong) { say(wrong[0].toUpperCase() + wrong.slice(1)); return false; }
+    }
     busy = true;
-    (sample ? ring.unlock(word, sample) : ring.start(word).then(() => true)).then((ok) => {
-      busy = false;
+    const button = f.querySelector('.main');
+    button.textContent = 'One moment…'; // the key of a PIN takes a second or more
+    (sample ? ring.unlock(typed, sample) : ring.start(typed).then(() => true)).then((ok) => {
+      busy = false; button.textContent = title;
       if (f !== form || $('#sheet').hidden) return;
-      if (!ok) { f.p.value = ''; return say('That is not the password'); }
+      if (!ok) { f.p.value = ''; return say(`That is not the ${word}`); }
       closeSheet(); return then();
-    }).catch((e) => { busy = false; say(e.message); });
+    }).catch((e) => { busy = false; button.textContent = title; say(e.message); });
     return false;
   });
+  const swap = panel.querySelector('[data-other]');
+  if (swap) swap.onclick = () => { if (!busy) askPassword(title, sample, then, !pin); };
   panel.p.focus({ preventScroll: true });
 }
 const lockedOne = () => [...notes.values()].find((n) => locked(n.text))?.text;
@@ -160,7 +168,7 @@ function lockNote(path) {
   };
   if (ring.ready()) go(); else askPassword('Lock', lockedOne(), go);
 }
-const freeNote = (path) => unlocked(path, () => sheet('Take the lock off?', '<p>This note can then be read without the password, on all your devices.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Take it off</button></div>', async () => {
+const freeNote = (path) => unlocked(path, () => sheet('Take the lock off?', '<p>This note can then be read without unlocking it, on all your devices.</p><div class="buttons"><button type="button" data-close>Cancel</button><button class="main">Take it off</button></div>', async () => {
   await Promise.all([...edits.values()].map((p) => p.job));
   await readLocked(pairOf(path).map((p) => notes.get(p).text));
   if (pairOf(path).some(isShut)) return say('Its study note could not be opened, so nothing was changed');
@@ -1596,7 +1604,7 @@ function noteMenu(path) {
     ['Version history', () => unlocked(path, () => historySheet(path))],
     ['Share or export', () => unlocked(path, () => shareSheet(path))],
     [isHidden(path) ? 'Show in lists again' : 'Hide from lists and searches', () => hideNote(path)],
-    !isLocked(path) && ['Lock with a password', () => lockNote(path)],
+    !isLocked(path) && ['Lock with a password or PIN', () => lockNote(path)],
     isLocked(path) && !isShut(path) && ['Close locked notes', closeLocked],
     isLocked(path) && ['Take the lock off', () => freeNote(path)],
     open && ['Find in note', () => navigate(true)],

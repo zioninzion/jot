@@ -311,7 +311,7 @@ async function lookAgain() {
   if (!mine.saved || dirty || saving.size) return;
   const got = await desk.notes.look(id).catch(() => null);
   if (cur !== mine || mine.id !== id || !got) { missing = 0; return; }
-  if (got.shut) { cur.deleted = true; newNote(); return msg('that note was locked elsewhere; open it again with your password', 8000); }
+  if (got.shut) { cur.deleted = true; newNote(); return msg('that note was locked elsewhere; open it again to unlock it', 8000); }
   if (!got.gone) { missing = 0; return takeIn(mine, got); }
   if (++missing < 2) return; // it may only be changing places
   missing = 0;
@@ -389,14 +389,14 @@ function askFor(text, fields, button) {
 }
 /** Asks for the password if it is not known yet: for this note, or to lock it. False when it was not given */
 async function askPassword(id, why = '') {
-  const { ready, first } = await desk.state(id);
+  const { ready, first, pin } = await desk.state(id), word = first ? 'password or PIN' : pin ? 'PIN' : 'password';
   if (ready) return true;
-  let text = first ? 'Choose a password. It opens all locked notes. If you forget it, nobody can open them.' : why || 'This note is locked.';
+  let text = first ? 'Choose a password, or a PIN of 6 digits or more. It opens all locked notes. If you forget it, nobody can open them. A PIN is easier to guess for someone who has the file.' : why || 'This note is locked.';
   for (;;) {
-    const got = await askFor(text, first ? ['New password', 'The same password again'] : ['Password'], first ? 'Lock' : 'Unlock');
+    const got = await askFor(text, first ? ['New password or PIN', 'The same again'] : [pin ? 'PIN' : 'Password'], first ? 'Lock' : 'Unlock');
     if (!got || !got[0]) return false;
-    if (first && got[0] !== got[1]) { text = 'They were not the same. Choose a password.'; continue; }
-    try { if (await desk.unlock(id, got[0])) return true; text = 'That is not the password.'; } catch (e) { text = e.message; }
+    if (first && got[0] !== got[1]) { text = 'They were not the same. Choose a password or PIN.'; continue; }
+    try { if (await desk.unlock(id, got[0])) return true; text = `That is not the ${word}.`; } catch (e) { text = e.message[0].toUpperCase() + e.message.slice(1) + '.'; }
   }
 }
 const lockable = () => {
@@ -418,10 +418,10 @@ async function lockNote() {
   if (cur.locked) {
     await desk.close();
     cur = blank(); showState(view, makeState('')); afterLoad();
-    return msg('locked notes are closed; open one with your password');
+    return msg('locked notes are closed; open one to unlock them');
   }
   const { id } = cur;
-  if (!await askPassword(id, 'One password opens all locked notes.') || cur.id !== id) return;
+  if (!await askPassword(id, 'One password or PIN opens all locked notes.') || cur.id !== id) return;
   try {
     const { old } = await desk.lock(id);
     await openAgain();

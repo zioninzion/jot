@@ -244,7 +244,7 @@ export const lessons = [
       ['Space · d', 'Tick a note and advance. Delete selected notes or the highlighted note after confirmation.'],
       ['t · :JotTrash', 'View deleted notes. Enter restores the selected note and its study file. The default retention period is 30 days.'],
       ['D · E', 'In Trash only, permanently remove one item or empty Trash after confirmation. Esc cancels the list.'],
-      ['l · :Lock · :Unlock', 'Lock a note with a password, in the list or while it is open. One password opens all locked notes, and nobody can recover it. In a locked note that is open, :Lock closes them all again. :Unlock takes the lock off for good.'],
+      ['l · :Lock · :Unlock', 'Lock a note with a password, or a PIN of 6 digits or more, in the list or while it is open. The same one opens all locked notes, and nobody can recover it. In a locked note that is open, :Lock closes them all again. :Unlock takes the lock off for good.'],
       ['x · H · :Hide', 'Leave a note out of lists and searches, or bring it back. H lists the hidden notes, and so does a search for is:hidden.'],
       ['jot erase NAME', 'In the shell: remove the older versions of a locked note that can still be read in the history. This cannot be undone.'],
       ['Autosave', 'Notes are Markdown files in ~/jot-notes by default. Local version history and the configured backup run periodically and at exit.'],

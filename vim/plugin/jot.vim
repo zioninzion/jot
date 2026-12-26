@@ -1994,7 +1994,7 @@ function! s:Fill() abort
 endfunction
 
 function! s:Shut() abort
-  call s:SetAll([split(b:jot_raw, "\n")[0], '', 'This note is locked. Press Enter and type your password.'])
+  call s:SetAll([split(b:jot_raw, "\n")[0], '', 'This note is locked. Press Enter to unlock it.'])
   setlocal nomodifiable readonly
   let b:jot_shut = 1
   nnoremap <buffer> <silent> <CR> <Cmd>call <SID>Unlock()<CR>
@@ -2017,7 +2017,8 @@ function! s:Ready(text) abort
   elseif l:is.value.ready
     return 1
   endif
-  let l:ask = l:is.value.first ? 'New password for all locked notes (it cannot be recovered): ' : 'Password for locked notes: '
+  let l:what = l:is.value.first ? 'password or PIN' : get(l:is.value, 'pin', 0) ? 'PIN' : 'password'
+  let l:ask = l:is.value.first ? 'New password or PIN for all locked notes (no recovery): ' : toupper(l:what[0]) . l:what[1:] . ' for locked notes: '
   for l:try in range(3)
     let l:word = inputsecret(l:ask)
     redraw
@@ -2025,20 +2026,20 @@ function! s:Ready(text) abort
       return 0
     endif
     if l:is.value.first
-      let l:again = inputsecret('The same password again: ')
+      let l:again = inputsecret('The same again: ')
       redraw
       if l:again !=# l:word
-        let l:ask = 'They were not the same. Choose a password: '
+        let l:ask = 'They were not the same. Choose a password or PIN: '
         continue
       endif
     endif
     let l:got = s:LockDo({'op': 'unlock', 'text': a:text, 'password': l:word})
     if has_key(l:got, 'error')
-      let l:ask = toupper(l:got.error[0]) . l:got.error[1:] . '. Password: '
+      let l:ask = toupper(l:got.error[0]) . l:got.error[1:] . '. Try again: '
     elseif l:got.value
       return 1
     else
-      let l:ask = 'That is not the password. Try again: '
+      let l:ask = 'That is not the ' . l:what . '. Try again: '
     endif
   endfor
   return 0
@@ -4544,7 +4545,7 @@ let s:help = [
       \ '  Ctrl-F   note on the word just typed; again to go back',
       \ '  Ctrl-Q   find a quote           Ctrl-T   date and time here',
       \ 'IN THE NOTES LIST (gl)',
-      \ '  l  lock with a password, or take the lock off   x  hide   H  hidden notes',
+      \ '  l  lock with a password or PIN, or take the lock off   x  hide   H  hidden notes',
       \ 'IN A LIST',
       \ '  j k  move    Space  tick    Enter  insert    Esc  cancel',
       \ '  1-9  tick that footnote    quotes: o ministrybooks.org, v by volume, l later',

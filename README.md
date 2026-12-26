@@ -87,11 +87,11 @@ On the first launch, choose **Start Tutorial** to practice with simulated notes,
 
 ### A copy for another Mac
 
-`~/Applications/jot.app` runs the jot in this folder, so it works only here. `bin/jot app pack` makes `build/jot.app`, which has everything inside it, Node.js included (downloaded from nodejs.org the first time, 58 MB), and needs neither this folder nor a terminal. It is for macOS 14 or later, on the same kind of processor as the Mac that made it.
+`~/Applications/jot.app` runs the jot in this folder, so it works only here. `bin/jot app pack` makes `build/jot.app`, which has everything inside it, Node.js included (downloaded from nodejs.org the first time, 58 MB), and needs neither this folder nor a terminal. It is for macOS 14 or later, on the same kind of processor as the Mac that made it. `build/jot.zip` is the same app, to send to someone.
 
 It has no Bible text, footnotes, hymns or volume list, so verses come from the web. `bin/jot app pack --mine` puts yours in, for your own Macs: do not share that one. A packed app does not update itself; make a new one. `jot setup` is not in it.
 
-The app is not signed with an Apple developer account, so macOS blocks a downloaded copy until it is allowed in **System Settings → Privacy & Security**. Two things still need something on the other Mac: version history needs Apple's command line tools (without them there is only the iCloud copy), and PDFs need Chrome, Edge or Brave.
+The app is not signed with an Apple developer account, so macOS blocks a downloaded copy until it is allowed in **System Settings → Privacy & Security**. Open it once, click **Done**, then **Open Anyway** there. Two things still need something on the other Mac: version history needs Apple's command line tools (without them there is only the iCloud copy), and PDFs need Chrome, Edge or Brave.
 
 ## Importing outlines
 

@@ -3,6 +3,7 @@
 # jot app build                     build it again (this happens by itself when it changed)
 # jot app pack                      make build/jot.app, which needs neither this folder nor Node.js, for any
 #                                   Mac with the same kind of processor; without Bible text, footnotes, hymns, volumes
+#                                   and build/jot.zip, the same to send to someone
 # jot app pack --mine               the same with them, for your own Macs only: do not share it
 # The app is ~/Applications/jot.app; it runs this folder's jot. A packed one runs the jot inside it.
 set -e
@@ -113,7 +114,12 @@ END
   done
   place "$root/build/jot.app"
   echo "jot: made $root/build/jot.app ($(du -sh "$root/build/jot.app" | cut -f1 | tr -d ' '))"
-  if [ "$1" = --mine ]; then echo 'jot: it has your Bible text, footnotes and hymns in it: do not share it'; fi
+  if [ "$1" = --mine ]; then echo 'jot: it has your Bible text, footnotes and hymns in it: do not share it'; return; fi
+  # to hand out; one with your texts in it is never zipped
+  rm -f "$root/build/jot.zip" "$root/build/part.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$root/build/jot.app" "$root/build/part.zip" || fail 'could not zip the app'
+  mv "$root/build/part.zip" "$root/build/jot.zip"
+  echo "jot: to share: $root/build/jot.zip ($(du -sh "$root/build/jot.zip" | cut -f1 | tr -d ' '))"
 }
 if [ -n "$packed" ]; then
   case ${1-} in build|pack) fail 'this is a packed jot; build it from the jot folder' ;; esac

@@ -95,3 +95,23 @@ test('an idea from the phone or the Mac app is added, whatever version it was wr
     assert.deepEqual(readdirSync(dir), ['ideas.md']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('typing data from two Macs is put together, each run once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jot-')), run = (at, note, app = 'app') => [at, at + 9, '5.0', 20, 'Ron Kangas', note, 18, 1, app, 'Mac'].join('\t') + '\n';
+  const copies = ['.sync-conflict-20261226-110711-XQ7LJ73.typing', '.sync-conflict-20261227-064150-5LOYVSF.typing'];
+  try {
+    execFileSync('git', ['init', '-q', dir]);
+    writeFileSync(join(dir, 'new.md'), 'x\n');
+    writeFileSync(join(dir, '.typing'), run(1000, 'a.md') + run(1500, 'old.md') + run(3000, 'c.md'));
+    writeFileSync(join(dir, copies[0]), run(1000, 'a.md') + run(1500, 'new.md') + run(2000, 'b.md', 'phone'));
+    writeFileSync(join(dir, copies[1]), run(1000, 'a.md') + run(4000, 'd.md'));
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-q', '-m', 'x', '--no-gpg-sign'], { cwd: dir });
+    put(dir);
+    const all = run(1000, 'a.md') + run(1500, 'new.md') + run(2000, 'b.md', 'phone') + run(3000, 'c.md') + run(4000, 'd.md');
+    assert.equal(readFileSync(join(dir, '.typing'), 'utf8'), all);
+    assert(!readdirSync(dir).some((f) => f.includes('sync-conflict') || f.endsWith('~')));
+    put(dir);
+    assert.equal(readFileSync(join(dir, '.typing'), 'utf8'), all);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

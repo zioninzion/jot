@@ -1,7 +1,7 @@
 // The typing log, .typing in the notes folder, for what is typed outside Vim: on the phone and in
 // the Mac app without Vim (src/typing.js counts). Vim writes the same lines and shows them (s:EndRun
 // and :typing in vim/plugin/jot.vim). `:typing off` there stops it here too.
-import { access, appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, appendFile, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { NOTES, isNote } from './trash.mjs';
@@ -33,4 +33,26 @@ export async function moved(to) {
   if (now.join('\n') === old.join('\n')) return;
   await writeFile(FILE + '~', now.join('\n') + '\n');
   await rename(FILE + '~', FILE);
+}
+
+/** The copies Syncthing makes when two Macs typed before they synced: every run that only one side has goes into
+ *  the log, and the copy is removed. Of a note that was renamed on one of them, the name it has now */
+export async function gatherRuns() {
+  const there = (l) => access(join(NOTES, l.split('\t')[5] || '')).then(() => true, () => false);
+  for (const f of await readdir(NOTES)) {
+    if (!/^\.sync-conflict-\d{8}-\d{6}(-[A-Z0-9]+)?\.typing$/.test(f)) continue;
+    const old = await log(), all = new Map(old.map((l) => [key(l), l]));
+    for (const l of (await readFile(join(NOTES, f), 'utf8')).split('\n').filter(Boolean)) {
+      const mine = all.get(key(l));
+      if (!mine || mine !== l && !await there(mine) && await there(l)) all.set(key(l), l);
+    }
+    // in one order, so that both Macs end up with the same file
+    const now = [...all.values()].sort((a, b) => parseInt(a) - parseInt(b) || (a < b ? -1 : 1));
+    if (now.join('\n') !== old.join('\n')) {
+      await writeFile(FILE + '~', now.join('\n') + '\n');
+      if ((await log()).join('\n') !== old.join('\n')) { await rm(FILE + '~'); continue; } // written to just now: next time
+      await rename(FILE + '~', FILE);
+    }
+    await rm(join(NOTES, f));
+  }
 }

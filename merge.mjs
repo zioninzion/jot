@@ -7,7 +7,7 @@
 // something the other took out. So each Mac lists the versions it has had, from its own history, in .versions-MAC
 // in the notes folder, which is synced. The newest version on all the lists, from before the copy was last typed
 // in, is one that both have built on. Without one, or when both changed the same words, the copy stays; but for
-// ideas.md, which then gets every idea of both.
+// ideas.md, which then gets every idea of both. The typing log gets every run of both (typing.mjs).
 import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { follow, gather, isIdeas, merge } from './src/merge.js';
 import { NOTES, inside, isNote, put } from './trash.mjs';
+import { gatherRuns } from './typing.mjs';
 
 const COPY = /\.sync-conflict-\d{8}-\d{6}(?:-[A-Z0-9]+)?(?=\.md$)/;
 const KEEP = 12, IDEAS = 300; // versions listed for each note; ideas.md changes often, and one that both Macs had must be among them
@@ -97,6 +98,9 @@ if (process.argv[1] && await realpath(process.argv[1]).catch(() => '') === fileU
     for await (const c of process.stdin) parts.push(c);
     const { base, ours, theirs, line = 0, ideas } = JSON.parse(Buffer.concat(parts).toString('utf8')), text = merge(base, ours, theirs) ?? (ideas ? gather(ours, theirs) : null);
     console.log(JSON.stringify(text === null ? null : { text, line: follow(ours, text, line) }));
-  } else if (process.argv[2] === 'notes') await notes();
+  } else if (process.argv[2] === 'notes') {
+    await gatherRuns().catch((e) => console.error('.typing: ' + e.message));
+    await notes();
+  }
   else { console.error('merge.mjs text | notes'); process.exit(1); }
 }

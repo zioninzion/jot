@@ -2,8 +2,8 @@
 //   node links.mjs TARGET    prints {note: its path} for a note, {} when it was opened here, or {error}
 // A note may have come from somewhere else, so only documents inside the folder that `originals`
 // in local.json names are opened, and never a program.
-import { spawn } from 'node:child_process';
-import { realpath, stat } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,11 +20,29 @@ async function within(dir, path) {
   return top && at?.startsWith(top + sep) ? at : null;
 }
 
-export async function follow(to, open = start) {
+/** The website as it was added to the Dock from Safari, which has a page of that site as its start; or null */
+export async function webApp(url, dir = join(homedir(), 'Applications')) {
+  const read = (app, key) => new Promise((ok) => execFile('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(dir, app, 'Contents/Info.plist')], (e, out) => ok(e ? '' : out.trim())));
+  for (const app of (await readdir(dir).catch(() => [])).filter((f) => f.endsWith('.app'))) {
+    if (!(await read(app, 'CFBundleIdentifier')).startsWith('com.apple.Safari.WebApp.')) continue;
+    if (URL.parse(await read(app, 'Manifest.start_url'))?.origin === new URL(url).origin) return join(dir, app);
+  }
+  return null;
+}
+
+/** atlcs.app opens in its installed app, where one is signed in, not in the browser */
+async function openWeb(url, open, find) {
+  const app = /^https:\/\/atlcs\.app(?:[/#?]|$)/i.test(url) && await find(url).catch(() => null);
+  if (app && await open(['-a', app, url]).then(() => true, () => false)) return;
+  await open([url]);
+}
+
+export async function follow(to, open = start, find = webApp) {
   const { web, apple, file, note } = target(to);
   try {
     if (note) return await within(NOTES, join(NOTES, note)) ? { note: join(NOTES, note), path: note } : { error: `no note ${note}` };
-    if (web || apple) { await open([web || apple]); return {}; }
+    if (web) { await openWeb(web, open, find); return {}; }
+    if (apple) { await open([apple]); return {}; }
     if (!file) return { error: 'jot does not know this kind of link' };
     const dir = local('originals', 'JOT_ORIGINALS');
     if (!dir) return { error: 'set "originals" in local.json to the folder whose files links may open' };

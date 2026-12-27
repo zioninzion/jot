@@ -11,7 +11,7 @@ const top = realpathSync(mkdtempSync(join(tmpdir(), 'jot-links-')));
 test.after(() => rmSync(top, { recursive: true, force: true }));
 mkdirSync(join(top, 'notes/Term 1'), { recursive: true }); mkdirSync(join(top, 'docs'));
 process.env.JOT_NOTES = join(top, 'notes'); process.env.JOT_ORIGINALS = join(top, 'docs');
-const { follow } = await import('../links.mjs');
+const { follow, webApp } = await import('../links.mjs');
 
 test('links to notes, Apple Notes and files are shown, and only named when shared', () => {
   assert.equal(inline('[Romans 8 "a"](Term%201/Romans%208.md)'), '<a data-to="Term%201/Romans%208.md" role="link" tabindex="0">Romans 8 &quot;a&quot;</a>');
@@ -38,4 +38,21 @@ test('a link opens a note in the notes folder and a document in the originals, n
   assert.deepEqual(opened, [join(top, 'docs/t (1).pdf'), 'applenotes:note/AB-1']);
   for (const bad of ['../out.md', 'none.md', home('out.pdf'), home('docs/link.pdf'), home('docs/none.pdf'), home('docs/run.command'), home('docs/run.sh'), 'javascript:x']) assert.ok((await go(bad)).error, bad);
   assert.equal(opened.length, 2);
+});
+
+test('a hymn opens in the installed atlcs.app, else in the browser', { skip: process.platform !== 'darwin' }, async () => {
+  const dir = join(top, 'Applications'), hymn = 'https://atlcs.app/#songs/hymnal/english_hymnal/499';
+  const make = (name, id, start) => {
+    mkdirSync(join(dir, name, 'Contents'), { recursive: true });
+    writeFileSync(join(dir, name, 'Contents/Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>Manifest</key><dict><key>start_url</key><string>${start}</string></dict></dict></plist>`);
+  };
+  make('Other.app', 'com.apple.Safari.WebApp.1', 'https://example.org/'); make('Fake.app', 'com.fake', 'https://atlcs.app/'); mkdirSync(join(dir, 'Empty.app'));
+  assert.equal(await webApp(hymn, dir), null);
+  make('ACS.app', 'com.apple.Safari.WebApp.2', 'https://atlcs.app/#home');
+  assert.equal(await webApp(hymn, dir), join(dir, 'ACS.app'));
+  const run = async (to, app, fails) => { const seen = []; await follow(to, async (args) => { seen.push(args); if (fails && args[0] === '-a') throw new Error('no'); }, async () => app); return seen; };
+  assert.deepEqual(await run(hymn, '/A.app'), [['-a', '/A.app', hymn]]);
+  assert.deepEqual(await run(hymn, null), [[hymn]]);
+  assert.deepEqual(await run(hymn, '/A.app', true), [['-a', '/A.app', hymn], [hymn]]);
+  for (const other of ['https://atlcs.app.example.org/', 'https://example.org/']) assert.deepEqual(await run(other, '/A.app'), [[other]]);
 });

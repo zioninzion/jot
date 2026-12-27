@@ -12,12 +12,12 @@ const doc = $('#doc');
 let shown = []; // signature of each rendered line
 let current = null, source = [], column = 0;
 
-/** A Hymn: line opens the hymn in atlcs.app */
+/** A Hymn: line opens the hymn in atlcs.app: links.mjs in its installed app; the address is for copying it */
 function hymnLink(line, html) {
   const m = /^\s*hymns?:\s*(\S.*?)\s*$/i.exec(line), number = m && /^\d+(?=\s+\D|$)/.exec(m[1])?.[0];
   if (!m || (!number && /^\d/.test(m[1]))) return html;
   const to = number ? hymnUrl([+number]) : '/hymn?t=' + encodeURIComponent(m[1]);
-  return html.replace(/^(\w+:\s*)(.*)$/, (_, label, name) => `${label}<a class="hymn" href="${to}" target="_blank" rel="noreferrer" title="Open in atlcs.app">${name}</a>`);
+  return html.replace(/^(\w+:\s*)(.*)$/, (_, label, name) => `${label}<a class="hymn" href="${to}" data-to="${to}" target="_blank" rel="noreferrer" title="Open in atlcs.app">${name}</a>`);
 }
 
 function draw(lines) {

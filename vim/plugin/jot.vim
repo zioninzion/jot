@@ -5363,7 +5363,7 @@ function! s:EditNote(path) abort
 endfunction
 
 function! s:Browse(url) abort
-  call job_start(['open', a:url])
+  call job_start(['node', s:root . '/links.mjs', a:url])
 endfunction
 
 " j k Ctrl-D Ctrl-U scroll the words, and o opens the hymn in atlcs.app; anything else closes them

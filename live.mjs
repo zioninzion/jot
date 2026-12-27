@@ -40,9 +40,11 @@ const server = createServer(async (req, res) => {
       console.log(JSON.stringify({ goto: line, ...(Number.isInteger(column) && column >= 0 && { column, insert: +(p.get('insert') === '1') }) }));
     res.writeHead(204); return res.end();
   }
-  if (path === '/link') { // to another note, Apple Notes or a file
+  if (path === '/link') { // to another note, Apple Notes, a file or a hymn
     if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
-    const r = await follow(new URL(req.url, 'http://x').searchParams.get('to') || '');
+    const to = new URL(req.url, 'http://x').searchParams.get('to') || '', title = to.startsWith('/hymn?') && new URL(to, 'http://x').searchParams.get('t');
+    const h = title && await loadHymns().then((list) => hymnOnLine(list, title)).catch(() => null);
+    const r = title && !(h && hymnUrl(h)) ? { error: 'jot does not know this hymn' } : await follow(title ? hymnUrl(h) : to);
     if (r.error) console.log(JSON.stringify({ error: r.error })); else if (r.note) console.log(JSON.stringify({ edit: r.note }));
     res.writeHead(204); return res.end();
   }

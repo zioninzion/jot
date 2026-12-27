@@ -80,7 +80,9 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
 .phone #views button { flex: 1; min-height: 36px; font-size: 14px; padding: 0 6px; border: 0; background: transparent; color: var(--dim); }
 .phone #views .on { color: var(--accent); background: var(--panel); }
 .phone #folders { flex: none; padding-bottom: 6px; }
-.phone #list, .phone #doc { touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; }
+/* two fingers change the text size (pinch in phone.js), never the size of the app */
+:where(html:has(.phone), .phone, .phone *) { touch-action: pan-x pan-y; }
+.phone #list, .phone #doc { touch-action: pan-y; -webkit-touch-callout: none; }
 .phone #doc .cm-ref, .phone #doc .mk, .phone .row { user-select: none; -webkit-user-select: none; }
 /* a menu is no text to select; and nothing is while the finger that opened it is still down */
 .phone #sheet h2, .phone #sheet .handle, .phone #sheet .actions, .phone.held :not(input, textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

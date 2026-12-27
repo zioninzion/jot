@@ -77,10 +77,12 @@ setLoader(async (path) => {
 });
 
 /** Answer Vim's verse picker: the reference at, else before, else after the cursor. */
-async function look({ text, at, above = [], search = false }) {
+async function look({ text, at, above = [], search = false, open = false }) {
   const refs = noteRefs([...above, text]).at(-1);
   const ref = refs.find((r) => at >= r.from && at <= r.to) || refs.filter((r) => r.to < at).pop() || refs[0];
   if (!ref && search) return { search: true, ...await searchVerseText(text) };
+  // for a Bible program, which may not know the half of a verse
+  if (ref && open) return { bvim: ref.display.replace(/(\d)[a-c]\b/g, '$1') };
   if (!ref) return { error: 'no verse reference here (try Eph 1:7)' };
   try {
     const { verses } = await fetchVerses(ref, { translation: 'kjv' });
@@ -134,8 +136,8 @@ createInterface({ input: process.stdin }).on('line', (l) => {
     return;
   }
   if (msg.pdf) {
-    const { lines, title, name, verses, notes } = msg.pdf;
-    pdf([{ lines, title }], name, { verses: !!verses, notes: !!notes }).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
+    const { lines, title, name, verses, notes, by } = msg.pdf;
+    pdf([{ lines, title }], name, { verses: !!verses, notes: !!notes, by }).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
     return;
   }
   if (msg.html) {
@@ -157,8 +159,8 @@ createInterface({ input: process.stdin }).on('line', (l) => {
       .catch((e) => console.log(JSON.stringify({ error: e.message })));
     return;
   }
-  // gb and gB, and the abbreviation of a word: a one-time order to the page, not something for a page that opens later
-  if (msg.bible || msg.hint) { for (const c of clients) send(c, msg); return; }
+  // gb and gB, the abbreviation of a word, and gz: a one-time order to the page, not something for a page that opens later
+  if (msg.bible || msg.hint || msg.adjust) { for (const c of clients) send(c, msg); return; }
   Object.assign(state, msg);
   for (const c of clients) send(c, msg);
 }).on('close', () => process.exit(0));

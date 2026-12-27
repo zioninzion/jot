@@ -126,7 +126,7 @@ export function merge(base, ours, theirs) {
 }
 
 /** Is it the list of ideas: lines that stand on their own, added from anywhere */
-export const isIdeas = (path) => path === 'ideas.md';
+export const isIdeas = (path) => path === 'ideas.md' || path === 'abbrevs.md';
 
 /** Two lists of ideas in one, when it is not known what both came from or merge() cannot tell: ours, with every line
  *  that only theirs has, in its section and after the line it follows there. Nothing is left out, so what only one

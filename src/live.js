@@ -154,35 +154,67 @@ function drawSelection() {
 new ResizeObserver(drawCaret).observe(doc); // verses opened, the text size changed
 
 /* the outline beside the note: headings and points. Vim says whether it is shown, and moves when one is clicked */
-let entries = [];
+let entries = [], wpm = {};
+// the points closed in it, by their text, since lines move; Vim's folds are not changed
+const shut = new Set();
+const depthOf = (el) => (el.matches('.h') ? /cm-ol(\d)/.exec(el.className)[1] / 10 : +el.style.getPropertyValue('--in'));
+/** Hides what is under a closed point, and says so on the points that have something under them */
+function closeToc() {
+  let under = Infinity;
+  entries.forEach((e, i) => {
+    e.li.hidden = e.depth > under;
+    if (!e.li.hidden) under = shut.has(e.key) && e.tw ? e.depth : Infinity;
+    e.tw?.setAttribute('aria-expanded', !shut.has(e.key));
+  });
+  const all = $('#tocAll'), some = entries.some((e) => e.tw && shut.has(e.key));
+  all.hidden = !entries.some((e) => e.tw);
+  all.textContent = some ? '+' : '−';
+  all.title = some ? 'Open all points' : 'Close all points';
+  all.setAttribute('aria-label', all.title);
+}
 function drawToc() {
   const nav = $('#toc');
   if (nav.hidden) return;
-  entries = [...doc.children].flatMap((el, i) => (el.matches('.h, .pt:not(.li), .q') ? [{ el, line: i + 1 }] : []));
+  entries = [...doc.children].flatMap((el, i) => (el.matches('.h, .pt:not(.li), .q') ? [{ el, line: i + 1, depth: depthOf(el) }] : []));
   const top = Math.min(...entries.map(({ el }) => +el.style.getPropertyValue('--in')), 1);
-  $('#toc ol').replaceChildren(...entries.map(({ el, line }) => {
+  $('#toc ol').replaceChildren(...entries.map((entry, i) => {
+    const { el, line } = entry;
     const li = document.createElement('li'), b = document.createElement('button'), text = el.cloneNode(true);
     text.querySelectorAll('.vs, .st, sup').forEach((x) => x.remove());
     const mk = text.querySelector(':scope > .mk');
     mk?.remove();
     b.type = 'button'; b.dataset.line = line; b.className = el.className.replace(/\b(ln|cur|cm-ref)\b/g, '').trim();
-    b.style.setProperty('--in', +el.style.getPropertyValue('--in') - top);
+    li.style.setProperty('--in', +el.style.getPropertyValue('--in') - top);
     b.innerHTML = '<i></i><span></span>';
-    b.firstChild.textContent = mk?.textContent || ''; b.lastChild.textContent = b.title = text.textContent.trim();
+    b.firstChild.textContent = mk?.textContent || ''; b.children[1].textContent = b.title = text.textContent.trim();
+    if (wpm[line]) {
+      const n = document.createElement('small');
+      n.textContent = wpm[line]; n.title = wpm[line] + ' words a minute';
+      b.append(n);
+    }
+    if (entries[i + 1]?.depth > entry.depth) {
+      const tw = document.createElement('button');
+      tw.type = 'button'; tw.className = 'tw'; tw.setAttribute('aria-label', 'What is under ' + b.title);
+      li.append(tw); entry.tw = tw;
+    }
     li.append(b);
+    Object.assign(entry, { li, b, key: b.children[0].textContent + ' ' + b.title });
     return li;
   }));
   if (!entries.length) $('#toc ol').innerHTML = '<li class="none">No headings or points yet</li>';
+  closeToc();
   markToc();
 }
 function markToc() {
   if ($('#toc').hidden) return;
-  const line = [...doc.children].indexOf(current) + 1, at = entries.findLastIndex((e) => e.line <= line);
+  const line = [...doc.children].indexOf(current) + 1;
+  // in a closed point, that one
+  const at = entries.findLastIndex((e) => e.line <= line && !e.li.hidden);
   $('#toc .on')?.classList.remove('on');
-  const b = at >= 0 && $('#toc ol').children[at]?.firstChild;
+  const b = entries[at]?.b;
   if (!b) return;
   b.classList.add('on');
-  const box = $('#toc ol'), y = b.offsetTop - box.offsetTop;
+  const box = $('#toc ol'), y = b.parentNode.offsetTop;
   if (y < box.scrollTop + 20 || y + b.offsetHeight > box.scrollTop + box.clientHeight - 20) box.scrollTop = y - box.clientHeight * .4;
 }
 /* the Mac app: a click in the text moves Vim's cursor there, and a double-click also starts typing.
@@ -235,7 +267,15 @@ window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
 $('#toc').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.line) tell('/goto?line=' + b.dataset.line); else toggleOutline();
+  if (b.matches('.tw, #tocAll')) {
+    if (b.id) {
+      if (shut.size && entries.some((x) => x.tw && shut.has(x.key))) shut.clear(); else entries.forEach((x) => { if (x.tw && x.depth >= 1) shut.add(x.key); });
+    } else {
+      const { key } = entries.find((x) => x.tw === b);
+      if (!shut.delete(key)) shut.add(key);
+    }
+    closeToc(); markToc();
+  } else if (b.dataset.line) tell('/goto?line=' + b.dataset.line); else toggleOutline();
   window.webkit?.messageHandlers?.preview?.postMessage('focus'); // the keys go on to Vim
 });
 
@@ -285,6 +325,12 @@ function refresh() {
 $('#size').oninput = (e) => { size = e.target.valueAsNumber; refresh(); };
 $('#margin').oninput = (e) => { margin = e.target.valueAsNumber; refresh(); };
 $('#reading button').onclick = () => { size = margin = undefined; refresh(); };
+/** gz in Vim: the same settings from the keyboard */
+function adjust(o) {
+  if (o.open !== undefined) $('#reading').open = !!o.open;
+  for (const id of ['size', 'margin']) if (o[id]) { $('#' + id).value = $('#' + id).valueAsNumber + o[id]; $('#' + id).oninput({ target: $('#' + id) }); }
+  if (o.reset) $('#reading button').onclick();
+}
 window.addEventListener('resize', refresh);
 
 function options(o) {
@@ -320,7 +366,8 @@ es.onmessage = (e) => {
   if (m.study) study = m.study;
   if (m.toc !== undefined) { $('#toc').hidden = !m.toc; document.body.classList.toggle('toc', !!m.toc); refresh(); }
   if (m.lines || m.study) drawStudy();
-  if (m.lines || m.toc) drawToc();
+  if (m.wpm) wpm = m.wpm;
+  if (m.lines || m.toc || m.wpm) drawToc();
   if (m.outlineOnly !== undefined) document.body.classList.toggle('outline-only', !!m.outlineOnly);
   if (m.folds) fold(m.folds);
   if (m.line) { column = m.column ?? 0; follow(m.line); column = m.column ?? 0; }
@@ -330,6 +377,7 @@ es.onmessage = (e) => {
   if (m.line) cursorLine = m.away ? 0 : m.line; // away: in the study note, which is not shown itself
   drawCaret(); drawSelection();
   if (m.hint) showHint(m.hint);
+  if (m.adjust) adjust(m.adjust);
   if (m.bible) toggleVerses(m.bible);
 };
 

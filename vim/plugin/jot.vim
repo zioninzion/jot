@@ -12,6 +12,9 @@
 "   :typing report speed and corrections by week, slow letter pairs, pauses, abbreviations, shortcuts
 "   :unused        shortcuts not used yet (:JotUnused)
 "   :abbrevs       words typed out that have an abbreviation (:JotAbbrevs); :abbrevs off: do not show it under them
+"   :abbrevs list  the words gw put aside, to give them one later (abbrevs.md in the notes folder)
+"   :typing points words a minute of each point, in the outline beside the preview (gC), or not
+"   :undos         what was undone and then typed over: bring it back (:JotUndos)
 "   :sample        a throwaway sample note to try the keys on (:JotSample)
 "
 " Options (set in ~/.vimrc):
@@ -24,6 +27,7 @@
 "   g:jot_width      text width in characters
 "   g:jot_date       strftime() format of gd and Ctrl-T (default 12/22/2026 7:30 PM)
 "   g:jot_time       strftime() format of the time gS adds (default 7:30 PM)
+"   g:jot_bible      command list that shows a verse in a terminal, for gV (default bvim)
 "   g:jot_notes      1 = autosave markdown buffers (set by bin/jot)
 if exists('g:loaded_jot') || !has('job') || !has('channel') || !has('timers')
   finish
@@ -67,7 +71,7 @@ function! s:Start() abort
     call s:Warn('node not found in $PATH')
     return
   endif
-  let s:sent = []
+  let [s:sent, s:pace_sent] = [[], []]
   let s:job = job_start(['node', s:server, string(empty($JOT_WINDOW) ? get(g:, 'jot_port', 4748) : str2nr($JOT_WINDOW))], {
         \ 'in_mode': 'raw', 'out_mode': 'nl', 'err_mode': 'nl', 'noblock': 1,
         \ 'out_cb': function('s:OnUrl'), 'err_cb': function('s:OnErr')})
@@ -103,6 +107,8 @@ function! s:OnUrl(ch, url) abort
       call s:OpenWords(l:res.words)
     elseif has_key(l:res, 'goto')
       call s:GoLine(l:res.goto, get(l:res, 'column', -1), get(l:res, 'insert', 0))
+    elseif has_key(l:res, 'bvim')
+      call s:OpenBible(l:res.bvim)
     elseif has_key(l:res, 'toc')
       call s:ToggleSidebar()
     elseif has_key(l:res, 'reading')
@@ -169,6 +175,13 @@ function! s:Flush(timer) abort
     let l:msg.title = fnamemodify(l:note, ':t')
     let l:msg.study = s:Overlay(l:note)
   endif
+  if !l:study && s:pace_on
+    let l:now = [l:note, line('$'), s:pace_n]
+    if l:now != s:pace_sent
+      let s:pace_sent = l:now
+      let l:msg.wpm = s:PaceOf(l:note)
+    endif
+  endif
   if l:study
     let l:point = s:PointHere()
     if !empty(l:point)
@@ -232,7 +245,7 @@ endfunction
 function! s:MergeIn(theirs) abort
   let l:ours = join(getline(1, '$') + [''], "\n")
   let l:ask = {'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1,
-        \ 'ideas': expand('%:p') ==# resolve(s:NotesDir()) . '/ideas.md' || expand('%:p') ==# s:NotesDir() . '/ideas.md'}
+        \ 'ideas': index(['ideas.md', 'abbrevs.md'], s:InNotes(expand('%:p'))) >= 0}
   if get(b:, 'jot_lock', 0)
     " system() would put the text in a file on its way
     let l:got = get(s:LockDo(extend(l:ask, {'op': 'merge'})), 'value', 0)
@@ -689,6 +702,10 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gO <Cmd>call <SID>OutlineOnly()<CR>
   nnoremap <buffer> <silent> gC <Cmd>call <SID>ToggleSidebar()<CR>
   nnoremap <buffer> <silent> gB <Cmd>call <SID>Verses(1)<CR>
+  nnoremap <buffer> <silent> gV <Cmd>call <SID>Bible()<CR>
+  nnoremap <buffer> <silent> gz <Cmd>call <SID>Adjust()<CR>
+  nnoremap <buffer> <silent> gw <Cmd>call <SID>NewAbbrev('')<CR>
+  xnoremap <buffer> <silent> gw <Cmd>call <SID>NewAbbrev(<SID>Chosen())<CR>
   nnoremap <buffer> <silent> gr <Cmd>call <SID>NotesHere()<CR>
   nnoremap <buffer> <silent> gl <Cmd>call <SID>Notes('')<CR>
   nnoremap <buffer> <silent> gx <Cmd>call <SID>Follow()<CR>
@@ -750,6 +767,30 @@ function! s:ToggleSidebar() abort
     return
   endif
   call s:Send({'toc': s:Toggle('outline')})
+endfunction
+
+" gz: the text size and margins of the preview, from the keyboard. As with Aa there, for this session
+function! s:Adjust() abort
+  if !s:Running()
+    call s:Warn('run :JotPreview first')
+    return
+  endif
+  call s:Send({'adjust': {'open': 1}})
+  call popup_create(' + -  text size    < >  margins    0  as the theme has them    Esc  done ', {'pos': 'botleft', 'line': &lines - 1, 'col': 1, 'mapping': 0,
+        \ 'highlight': 'Normal', 'border': [], 'borderchars': ['─', '│', '─', '│', '┌', '┐', '┘', '└'], 'zindex': 300, 'filter': function('s:AdjustKey')})
+endfunction
+
+function! s:AdjustKey(id, key) abort
+  let l:do = get({'+': {'size': 1}, '=': {'size': 1}, 'k': {'size': 1}, "\<Up>": {'size': 1}, '-': {'size': -1}, 'j': {'size': -1}, "\<Down>": {'size': -1},
+        \ '>': {'margin': 1}, '.': {'margin': 1}, 'l': {'margin': 1}, "\<Right>": {'margin': 1}, '<': {'margin': -1}, ',': {'margin': -1}, 'h': {'margin': -1}, "\<Left>": {'margin': -1},
+        \ '0': {'reset': 1}}, a:key, {})
+  if !empty(l:do)
+    call s:Send({'adjust': l:do})
+  elseif index(["\<Esc>", "\<CR>", "\<C-C>", 'q', 'g'], a:key) >= 0
+    call popup_close(a:id)
+    call s:Send({'adjust': {'open': 0}})
+  endif
+  return 1
 endfunction
 
 " :cursor shows Vim's cursor and selection in the preview; :selection only the selection, or not. After a
@@ -1132,6 +1173,34 @@ function! s:Look(text, at, ...) abort
   call s:Send({'look': {'text': a:text, 'at': a:at, 'search': a:0, 'above': s:from_line ? getline(1, line('.') - 1) : []}})
 endfunction
 
+" gV: the reference at the cursor in bvim, or what g:jot_bible names, in a tab of its own that closes with it
+function! s:Bible() abort
+  if !s:Running()
+    call s:Warn('run :JotPreview first')
+    return
+  endif
+  call s:Send({'look': {'text': getline('.'), 'at': strchars(strpart(getline('.'), 0, col('.') - 1)), 'open': 1, 'above': getline(1, line('.') - 1)}})
+endfunction
+
+function! s:OpenBible(ref) abort
+  let l:bvim = executable('bvim') ? 'bvim' : expand('~/repos/bvim/bvim')
+  let l:cmd = get(g:, 'jot_bible', [l:bvim])
+  let l:cmd = type(l:cmd) == v:t_list ? copy(l:cmd) : split(l:cmd)
+  if !has('terminal') || !executable(expand(l:cmd[0]))
+    call s:Warn(has('terminal') ? l:cmd[0] . ' not found; set g:jot_bible' : 'this Vim has no terminal')
+    return
+  endif
+  " another key was pressed while waiting for the answer
+  if mode() !=# 'n' || getcmdwintype() !=# '' || !s:Wanted()
+    return
+  endif
+  let l:cmd[0] = expand(l:cmd[0])
+  tab split
+  call term_start(l:cmd + [a:ref], {'curwin': 1, 'term_finish': 'close', 'term_name': 'Bible ' . a:ref, 'norestore': 1})
+  setlocal nonumber norelativenumber signcolumn=no statusline=\ q\ back\ to\ the\ note
+  call s:Room()
+endfunction
+
 function! s:LookHere() abort
   let l:line = getline('.')
   if l:line =~? s:speaker_line
@@ -1273,7 +1342,7 @@ function! s:Room() abort
   endif
   let l:n = s:Stacked(winlayout())
   let l:status = l:n - (winnr('$') == 1 && &laststatus < 2 || &laststatus == 0)
-  let l:room = !empty(s:pick) || !empty(popup_getpos(s:tall)) ? 'tall' : l:n . ';' . (l:status + &cmdheight)
+  let l:room = !empty(s:pick) || !empty(popup_getpos(s:tall)) || &buftype ==# 'terminal' ? 'tall' : l:n . ';' . (l:status + &cmdheight)
   if l:room !=# s:room
     let s:room = l:room
     call echoraw("\<Esc>]5379;" . l:room . "\x07")
@@ -1341,6 +1410,9 @@ function! s:PickKey(id, key) abort
     let s:pick.top += 5
   elseif a:key ==# "\<C-U>"
     let s:pick.top -= 5
+  elseif a:key ==# 'p' && has_key(l:items[0], 'lost')
+    call popup_close(a:id, 2)
+    return 1
   elseif a:key ==# 'o' && s:pick.query !=# ''
     let s:web = s:WebQuery(s:pick.query)
     call s:Send({'web': s:web})
@@ -2320,6 +2392,86 @@ function! s:Restore(item) abort
   echo 'jot: brought back; u undoes it'
 endfunction
 
+" ── typed over after an undo ─────────────────────────────────────────────
+" Vim keeps those versions too (g- goes through them all). :undos lists each that has a line the note
+" now lacks. They are looked at in a copy, so that u and Ctrl-R here stay as they are.
+function! s:Overwritten(entries, other, out) abort
+  for l:e in a:entries
+    if a:other
+      call add(a:out, [l:e.seq, l:e.time])
+    endif
+    call s:Overwritten(get(l:e, 'alt', []), 1, a:out)
+  endfor
+  return a:out
+endfunction
+
+function! s:Undos() abort
+  if get(b:, 'jot_lock', 0)
+    call s:Warn('not in a locked note: its versions would be written to the disk')
+    return
+  endif
+  let l:all = reverse(sort(s:Overwritten(undotree().entries, 0, []), {a, b -> a[0] - b[0]}))[:399]
+  let l:now = getline(1, '$')
+  let l:seen = filter(map(copy(l:now), 'trim(v:val)'), 'v:val !=# ""')
+  let l:items = []
+  if !empty(l:all)
+    let l:file = tempname()
+    let l:buf = bufadd('')
+    noautocmd call bufload(l:buf)
+    call setbufline(l:buf, 1, l:now)
+    let l:win = popup_create(l:buf, {'hidden': 1})
+    try
+      execute 'silent wundo!' fnameescape(l:file)
+      call win_execute(l:win, 'noautocmd silent rundo ' . fnameescape(l:file))
+      for [l:seq, l:time] in l:all
+        call win_execute(l:win, 'noautocmd silent undo ' . l:seq)
+        let l:lines = getbufline(l:buf, 1, '$')
+        " a line of which a later version has more was not lost
+        let l:lost = filter(copy(l:lines), {_, l -> l =~# '\S' && match(l:seen, '\C^\V' . escape(trim(l), '\')) < 0})
+        if !empty(l:lost)
+          let l:seen += map(copy(l:lost), 'trim(v:val)')
+          call add(l:items, {'on': 0, 'note': 0, 'out': [], 'path': expand('%:p'), 'lines': l:lines, 'lost': l:lost,
+                \ 'label': strftime('%a %b %e %l:%M %p  ', l:time),
+                \ 'text': [trim(l:lost[0]) . (len(l:lost) > 1 ? '  (+' . (len(l:lost) - 1) . ')' : ''), '', 'NOT IN THE NOTE NOW'] + l:lost + ['', 'ALL OF THAT VERSION'] + l:lines})
+        endif
+      endfor
+    finally
+      call popup_close(l:win)
+      execute 'silent! noautocmd bwipeout!' l:buf
+      call delete(l:file)
+    endtry
+  endif
+  if empty(l:items)
+    call s:Warn('nothing that was undone is missing from this note')
+    return
+  endif
+  let s:origin = [bufnr('%'), line('.'), getline('.')]
+  call s:ShowPicker(l:items[:59], 0, 'Undone and typed over · p puts the lines below the cursor · Enter brings back that version · Esc', '')
+  if !empty(s:pick)
+    call popup_setoptions(s:pick.list, {'callback': function('s:UndosDone')})
+  endif
+endfunction
+
+function! s:UndosDone(id, result) abort
+  if a:result != 2
+    call s:HistoryDone(a:id, a:result)
+    return
+  endif
+  let l:pick = s:pick
+  let s:pick = {}
+  call popup_close(l:pick.detail)
+  call timer_start(0, {-> s:PutLost(l:pick.items[l:pick.at].lost)})
+endfunction
+
+function! s:PutLost(lines) abort
+  call append(line('.'), a:lines)
+  redraw
+  echo 'jot: put below; u undoes it'
+endfunction
+
+command! JotUndos call s:Undos()
+cnoreabbrev <expr> undos getcmdtype() ==# ':' && getcmdline() ==# 'undos' ? 'JotUndos' : 'undos'
+
 " ── study sessions ───────────────────────────────────────────────────────
 " romans.study.md goes with romans.md. In it:
 "   ## 12/28/2026 7:00 PM                    a session
@@ -2896,6 +3048,7 @@ function! s:Typed() abort
     call s:RunSpeaker()
   endif
   let l:gap = l:now - s:run.at
+  let l:had = s:run.chars
   let s:run.active += l:gap <= s:pause ? l:gap : 0
   call s:Hand(l:gap)
   let s:run.at = l:now
@@ -2904,6 +3057,176 @@ function! s:Typed() abort
   let l:length = strchars(getline('.'))
   let s:run.chars = max([0, s:run.chars + 1 - max([0, s:run.length - l:length])])
   let s:run.length = l:length + 1
+  call s:Pace(s:run.chars - l:had, l:gap <= s:pause ? l:gap : 0.0)
+endfunction
+
+" ── words a minute, by point ─────────────────────────────────────────────
+" What is typed on a point and the notes under it, for :typing points. Kept in .typing-points-MAC in the
+" notes folder as {note: {point: [characters, milliseconds, its path]}}: a point is known by a hash of its
+" words, never the words themselves, or by its path (II.A) once it was reworded. Not for locked notes.
+let s:pace = {}
+let s:paces = {}
+let s:pace_n = 0
+let s:pace_sent = []
+let s:pace_on = s:Kept('outline-wpm')
+function! s:Pace(chars, time) abort
+  if get(b:, 'jot_lock', 0) || s:IsStudy()
+    return
+  endif
+  if !empty(s:pace) && (s:pace.buf != bufnr('%') || s:pace.line != line('.'))
+    call s:EndPace()
+  endif
+  if empty(s:pace)
+    let s:pace = {'buf': bufnr('%'), 'line': line('.'), 'note': expand('%:p'), 'chars': 0, 'time': 0.0}
+  endif
+  let s:pace.chars += a:chars
+  let s:pace.time += a:time
+endfunction
+
+function! s:PointKey(point) abort
+  return sha256(s:Bare(a:point.text))[:11]
+endfunction
+
+" Which point a line belongs to takes reading the whole note, so that waits for a pause in the typing
+let s:pace_wait = []
+let s:pace_timer = -1
+function! s:EndPace() abort
+  let l:p = s:pace
+  let s:pace = {}
+  if empty(l:p) || l:p.chars <= 0 || l:p.note ==# '' || !bufloaded(l:p.buf)
+    return
+  endif
+  let l:p.text = get(getbufline(l:p.buf, l:p.line), 0, '')
+  call add(s:pace_wait, l:p)
+  if s:pace_timer == -1
+    let s:pace_timer = timer_start(1000, function('s:PacesLater'))
+  endif
+endfunction
+
+function! s:PacesLater(timer) abort
+  if !empty(s:run) && reltimefloat(reltime()) - s:run.at < 1
+    let s:pace_timer = timer_start(1000, function('s:PacesLater'))
+    return
+  endif
+  call s:CountPaces()
+  call s:Queue()
+endfunction
+
+function! s:CountPaces() abort
+  call timer_stop(s:pace_timer)
+  let s:pace_timer = -1
+  let l:wait = s:pace_wait
+  let s:pace_wait = []
+  let l:notes = {}
+  for l:p in l:wait
+    if !bufloaded(l:p.buf)
+      continue
+    endif
+    if !has_key(l:notes, l:p.buf)
+      let l:lines = getbufline(l:p.buf, 1, '$')
+      let l:notes[l:p.buf] = [l:lines, s:Points(l:lines)]
+    endif
+    let [l:lines, l:points] = l:notes[l:p.buf]
+    " lines above it may have come or gone since
+    let l:n = get(l:lines, l:p.line - 1, '') ==# l:p.text ? l:p.line : index(l:lines, l:p.text) + 1
+    let l:at = filter(copy(l:points), 'v:val.line <= l:n && v:val.last >= l:n && v:val.text !=# ""')
+    if empty(l:at)
+      continue
+    endif
+    let l:note = s:InNotes(l:p.note)
+    let s:paces[l:note] = get(s:paces, l:note, {})
+    call s:AddPace(s:paces[l:note], s:PointKey(l:at[-1]), [l:p.chars, float2nr(l:p.time * 1000), l:at[-1].path])
+    let s:pace_n += 1
+  endfor
+endfunction
+
+function! s:AddPace(to, key, new) abort
+  let l:old = get(a:to, a:key, [0, 0, ''])
+  let a:to[a:key] = [l:old[0] + a:new[0], l:old[1] + a:new[1], a:new[2]]
+endfunction
+
+function! s:PaceFile() abort
+  return s:NotesDir() . '/.typing-points-' . s:Mac()
+endfunction
+
+function! s:ReadPaces(file) abort
+  try
+    let l:got = json_decode(join(readfile(a:file), ''))
+    return type(l:got) == v:t_dict ? l:got : {}
+  catch
+    return {}
+  endtry
+endfunction
+
+function! s:WritePaces(all, file) abort
+  try
+    call writefile([json_encode(a:all)], a:file . '~')
+    call rename(a:file . '~', a:file)
+  catch
+    call s:Warn('typing data not saved: ' . v:exception)
+  endtry
+endfunction
+
+function! s:SavePaces() abort
+  call s:EndPace()
+  call s:CountPaces()
+  if empty(s:paces)
+    return
+  endif
+  let l:all = s:ReadPaces(s:PaceFile())
+  for [l:note, l:points] in items(s:paces)
+    let l:all[l:note] = get(l:all, l:note, {})
+    for [l:key, l:new] in items(l:points)
+      call s:AddPace(l:all[l:note], l:key, l:new)
+    endfor
+  endfor
+  let s:paces = {}
+  call s:WritePaces(l:all, s:PaceFile())
+endfunction
+
+" {line of a point: words a minute}, from all Macs. Under five seconds of typing says nothing
+function! s:PaceOf(path) abort
+  let l:note = s:InNotes(a:path)
+  let l:sums = {}
+  for l:from in [s:paces] + map(filter(glob(s:NotesDir() . '/.typing-points-*', 1, 1), 'v:val !~# "\\~$\\|sync-conflict"'), 's:ReadPaces(v:val)')
+    for [l:key, l:new] in items(get(l:from, l:note, {}))
+      call s:AddPace(l:sums, l:key, l:new)
+    endfor
+  endfor
+  let l:out = {}
+  if empty(l:sums)
+    return l:out
+  endif
+  let l:left = []
+  for l:p in s:Points(s:Lines(a:path))
+    let l:key = s:PointKey(l:p)
+    if has_key(l:sums, l:key)
+      let l:out[l:p.line] = remove(l:sums, l:key)
+    else
+      call add(l:left, l:p)
+    endif
+  endfor
+  " reworded: what no point claims goes to the one that is there now
+  for l:p in l:left
+    for l:old in filter(values(l:sums), 'v:val[2] ==# l:p.path')
+      let l:have = get(l:out, l:p.line, [0, 0])
+      let l:out[l:p.line] = [l:have[0] + l:old[0], l:have[1] + l:old[1]]
+    endfor
+  endfor
+  return map(filter(l:out, 'v:val[1] >= 5000'), 's:Wpm(v:val[0] * 10, v:val[1] / 100.0)')
+endfunction
+
+function! s:TogglePace() abort
+  let s:pace_on = s:Toggle('outline-wpm')
+  let s:pace_sent = []
+  if s:pace_on
+    call s:EndPace()
+    call s:CountPaces()
+    call s:Queue()
+  else
+    call s:Send({'wpm': {}})
+  endif
+  echo 'jot: words a minute are ' . (s:pace_on ? '' : 'not ') . 'shown in the outline beside the preview' . (s:pace_on && !s:Kept('outline') ? '; gC opens it' : '')
 endfunction
 
 function! s:NewRun() abort
@@ -3130,6 +3453,7 @@ endfunction
 function! s:EndRun() abort
   call s:LineEnd()
   call s:EndBurst()
+  call s:SavePaces()
   let l:r = s:run
   let s:run = {}
   if !empty(l:r)
@@ -3175,6 +3499,14 @@ function! s:TypingMoved(from, to) abort
   if !empty(s:run) && s:InNotes(s:run.note) ==# l:from
     let s:run.note = a:to
   endif
+  call s:SavePaces()
+  for l:file in filter(glob(s:NotesDir() . '/.typing-points-*', 1, 1), 'v:val !~# "\\~$\\|sync-conflict"')
+    let l:all = s:ReadPaces(l:file)
+    if has_key(l:all, l:from)
+      let l:all[l:to] = remove(l:all, l:from)
+      call s:WritePaces(l:all, l:file)
+    endif
+  endfor
   if filereadable(s:TypingFile())
     let l:lines = readfile(s:TypingFile())
     let l:new = map(copy(l:lines), {_, l -> get(split(l, "\t", 1), 5, '') ==# l:from ? join(extend(split(l, "\t", 1), [l:to], 5)[:5] + split(l, "\t", 1)[6:], "\t") : l})
@@ -3409,6 +3741,9 @@ endfunction
 function! s:Typing(word) abort
   if a:word ==# 'report'
     call s:Report()
+    return
+  elseif a:word ==# 'points'
+    call s:TogglePace()
     return
   endif
   if a:word ==# 'off' || a:word ==# 'on'
@@ -3695,7 +4030,109 @@ function! s:Missed(shorter) abort
         \ '{"word": v:val[0], "short": a:shorter[v:val[0]], "n": v:val[1], "keys": v:val[1] * (strchars(v:val[0]) - strchars(a:shorter[v:val[0]]))}')]
 endfunction
 
+" gw: an abbreviation for the word at the cursor, or the selection. It works at once and goes to the end of the
+" abbreviation file; with no answer, the word goes to abbrevs.md in the notes folder, and gw on it there asks again.
+function! s:Chosen() abort
+  let l:text = trim(substitute(join(getregion(getpos('v'), getpos('.'), {'type': mode()}), ' '), '\s\+', ' ', 'g'))
+  execute "normal! \<Esc>"
+  return l:text
+endfunction
+
+function! s:WordsFile() abort
+  return s:NotesDir() . '/abbrevs.md'
+endfunction
+
+function! s:NewAbbrev(text) abort
+  let l:word = a:text
+  if l:word ==# '' && resolve(expand('%:p')) ==# resolve(s:WordsFile())
+    let l:word = trim(matchstr(getline('.'), '^\s*-\s\+\zs.*'))
+  elseif l:word ==# ''
+    let l:word = s:Bare(substitute(expand('<cWORD>'), s:mark, '', 'g'))
+  endif
+  if l:word !~# '\S'
+    call s:Warn('no word here')
+    return
+  endif
+  let l:short = get(s:Shorter(), l:word, '')
+  if l:short !=# ''
+    call s:WordList(l:word, 0)
+    echo 'jot: "' . l:short . '" already writes "' . l:word . '"'
+    return
+  endif
+  let l:short = trim(inputdialog('Abbreviation for "' . l:word . '" (Enter alone: later): ', '', "\<Esc>"))
+  redraw
+  if l:short ==# "\<Esc>"
+    return
+  endif
+  let l:wrong = l:short =~# '[[:space:]|]' ? 'an abbreviation has no spaces' : has_key(s:abbrevs.all, l:short) ? '"' . l:short . '" already writes ' . (s:abbrevs.all[l:short] ==# '' ? 'something else' : '"' . s:abbrevs.all[l:short] . '"') : ''
+  if l:short !=# '' && l:wrong ==# ''
+    let l:line = 'iabbrev ' . l:short . ' ' . substitute(substitute(l:word, '<', '<lt>', 'g'), '|', '<Bar>', 'g')
+    try
+      execute l:line
+      let l:file = resolve(s:AbbrevFile())
+      " a last line without an end would swallow this one
+      let l:open = getfsize(l:file) > 0 && readblob(l:file, -1) != 0z0A
+      if writefile((l:open ? [''] : []) + [l:line], l:file, 'a') != 0
+        throw 'could not write ' . l:file
+      endif
+      let s:abbrevs.all[l:short] = l:word
+      if l:word !~# '\s' && strchars(l:short) < strchars(l:word)
+        let s:abbrevs.short[l:word] = l:short
+      endif
+      let s:abbrevs.time = getftime(s:AbbrevFile())
+      call s:WordList(l:word, 0)
+      echo 'jot: "' . l:short . '" writes "' . l:word . '" from now on'
+      return
+    catch
+      let l:wrong = substitute(v:exception, '^Vim[^:]*:', '', '')
+    endtry
+  endif
+  let l:new = s:WordList(l:word, 1)
+  if l:wrong !=# ''
+    call s:Warn(l:wrong . '; "' . l:word . '" is on the list, :abbrevs list')
+  else
+    echo 'jot: "' . l:word . '" is ' . (l:new ? '' : 'already ') . 'on the list for later, :abbrevs list'
+  endif
+endfunction
+
+" Puts a word on the list, or takes it off; whether that changed anything
+function! s:WordList(word, on) abort
+  let l:file = s:WordsFile()
+  let l:here = resolve(expand('%:p')) ==# resolve(l:file)
+  let l:lines = l:here ? getline(1, '$') : filereadable(l:file) ? readfile(l:file) : []
+  let l:at = index(map(copy(l:lines), 'trim(matchstr(v:val, ''^\s*-\s\+\zs.*''))'), a:word)
+  if (l:at >= 0) == a:on
+    return 0
+  elseif l:here
+    " never a:on: a word there is on it
+    if a:on
+      call append(line('$'), '- ' . a:word)
+    else
+      call deletebufline('%', l:at + 1)
+    endif
+    call s:Autosave(0)
+    return 1
+  endif
+  if a:on
+    let l:lines = (empty(l:lines) ? ['# Words to abbreviate', ''] : l:lines) + ['- ' . a:word]
+  else
+    call remove(l:lines, l:at)
+  endif
+  call mkdir(s:NotesDir(), 'p')
+  call writefile(l:lines, l:file)
+  return 1
+endfunction
+
 function! s:Abbrevs(word) abort
+  if a:word ==# 'list'
+    if filereadable(s:WordsFile())
+      call s:EditNote(s:WordsFile())
+      echo 'jot: gw on a word gives it an abbreviation and takes it off'
+    else
+      call s:Warn('no words on the list; gw on a word puts it there')
+    endif
+    return
+  endif
   if a:word ==# 'off' || a:word ==# 'on'
     let s:hints = a:word ==# 'on'
     if s:hints
@@ -3739,6 +4176,7 @@ let s:shortcuts = [
       \ ['gn', 'note on this word'], ['go', 'study session'], ['ga', 'ask about this point'], ['gA', 'study note on this point'],
       \ ['K', 'verses and footnotes'], ['gb', 'this point''s verses in the preview'], ['gB', 'all verses in the preview'],
       \ ['gO', 'only the outline in the preview'], ['gC', 'outline beside the preview'], ['gp', 'go to a point: gpII.B.3'],
+      \ ['gz', 'text size and margins of the preview'], ['gV', 'this verse in bvim'], ['gw', 'abbreviation for this word'],
       \ [']]', 'next point'], ['[[', 'previous point'], ['zn', 'fold this point''s notes'], ['zN', 'fold all notes'], ['zM', 'fold all'], ['zR', 'open all'],
       \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'], ['gx', 'open the link'],
       \ ['gy', 'share'], ['g?', 'the keys'],
@@ -4529,6 +4967,8 @@ let s:help = [
       \ '  gn       note on this word (¹); from the note, back to the word',
       \ '  K        verses and footnotes; on a Hymn: line, the words',
       \ '  gO       toggle outline only in the preview   gC  outline beside it',
+      \ '  gz       text size and margins of the preview   gV  this verse in bvim',
+      \ '  gw       give this word an abbreviation, or keep it on a list for later',
       \ '  gb       show or hide this point''s verses in the preview   gB  all',
       \ '  Q        find a quote: words, or nee / lee / ls + words',
       \ '  gQ       insert the copied quote         gf  quotes to find later',
@@ -4555,7 +4995,9 @@ let s:help = [
       \ '  :cursor  :selection  shown in the preview, or not',
       \ '  :typing  speed and time, by speaker   :unused  keys not used yet',
       \ '  :typing report  trends, slow letter pairs, corrections',
-      \ '  :abbrevs words typed out that have an abbreviation',
+      \ '  :typing points  words a minute of each point, in gC',
+      \ '  :abbrevs words typed out that have an abbreviation   :abbrevs list  those for later',
+      \ '  :undos   what was undone and then typed over',
       \ '  :Lock  lock this note, or close the open ones   :Unlock  for good   :Hide']
 
 let s:study_help = [

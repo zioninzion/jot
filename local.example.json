@@ -2,5 +2,6 @@
   "rcv": "~/Documents/RcV.txt",
   "footnotes": "~/Documents/rcv-footnotes",
   "hymns": "~/Documents/songbase-indexes",
-  "originals": "~/Documents/originals"
+  "originals": "~/Documents/originals",
+  "name": "Your Name"
 }

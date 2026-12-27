@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm, access, mkdir } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+import { local } from './local.mjs';
 import { PRIVATE } from './src/render.js';
 import { page, plain, webPage } from './src/formatted.js';
 export { page, plain, webPage };
@@ -49,7 +50,13 @@ export async function html(list, name) {
   return saved(file);
 }
 
-/** The same for a PDF; `download` returns its bytes instead */
+/** Who took the notes, for the top of a PDF: "name" in local.json ("none" for nobody), else the name of the account */
+export async function taker() {
+  const name = local('name', 'JOT_NAME') || await run('/usr/bin/id', ['-F']).then((r) => r.stdout.trim(), () => '');
+  return /^none$/i.test(name) ? '' : name;
+}
+
+/** The same for a PDF, with who took the notes unless options.by is given; `download` returns its bytes instead */
 export async function pdf(list, name, options, download = false) {
   let chrome;
   for (const c of CHROME) if (!chrome && await access(c).then(() => 1, () => 0)) chrome = c;
@@ -57,7 +64,7 @@ export async function pdf(list, name, options, download = false) {
   const dir = await mkdtemp(join(tmpdir(), 'jot-'));
   const at = (f) => join(dir, f);
   try {
-    await writeFile(at('n.html'), await printPage(list, options));
+    await writeFile(at('n.html'), await printPage(list, { ...options, by: options.by ?? await taker() }));
     const file = await freePath(name, '.pdf', download ? dir : undefined);
     await run(chrome, ['--headless', '--no-first-run', `--user-data-dir=${at('chrome')}`, '--no-pdf-header-footer', `--print-to-pdf=${file}`, 'file://' + at('n.html')], { timeout: 60000 });
     if (download) return await readFile(file);

@@ -1,7 +1,7 @@
 import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
-import { gestures, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { gestures, pinch, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { byPin, hidden, hide, isHiddenLine, keyring, locked, shown, tooShort } from './lock.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { target } from './links.js';
@@ -390,6 +390,21 @@ $('#readingStyle').onclick = $('#look').onclick = () => {
     dress(); prefs();
   };
 };
+
+/* two fingers: the text size of the note, with the line between them staying where it is */
+pinch(document, {
+  start: (target) => (target.closest?.('#page, #text, #mini') ? look.size : 0),
+  move(size, y) {
+    size = Math.max(14, Math.min(30, Math.round(size)));
+    if (size === look.size) return;
+    const page = $('#page'), el = !page.hidden && [...doc.children].find((x) => x.offsetParent && x.getBoundingClientRect().bottom > y);
+    const was = el && el.getBoundingClientRect(), part = el && (y - was.top) / (was.height || 1);
+    look.size = size;
+    document.body.style.setProperty('--size', size + 'px');
+    if (el) { const now = el.getBoundingClientRect(); page.scrollTop += now.top + part * now.height - y; }
+  },
+  end() { prefs(); refreshEditor(); },
+});
 
 /* Phone preferences stay local. */
 let collection = '', library = {}, versions = {}, expanded = false, selectedLine = 1;

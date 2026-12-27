@@ -92,3 +92,17 @@ test('notes, speaker and hymns can be hidden, the scripture reading cannot', asy
   new Function(/<script>([^]*)<\/script>/.exec(out)[1]); // it parses
   assert.doesNotMatch(page(lines), /class="[inst]"|tabindex/);
 });
+
+test('who took the notes stands at the top, unless only the outline is printed or the note says it', async () => {
+  assert.match(await article(NOTE, 'x', { by: 'Ann & Bo' }), /<p class="meta">Notes by Ann &amp; Bo<\/p><\/header>/);
+  assert.doesNotMatch(await article(NOTE, 'x', { by: 'Ann', notes: false }), /Ann/);
+  const own = await article(['# T', 'Notes by: Sam', '', 'I. One'], 'x', { by: 'Ann' });
+  assert.match(own, /<p class="meta">Notes by: Sam/); assert.doesNotMatch(own, /Ann/);
+  assert.match(await article(['some text'], '', { by: 'Ann' }), /<header>.*Notes by Ann/);
+});
+
+test('a numbered note begins where other notes do, and has no space at its end that would not show', () => {
+  const [, note, fn] = render(['I. One¹', '    a note', '    Note 1: mine ']);
+  assert.equal(fn.indent, note.indent);
+  assert.match(fn.html, /mine$/);
+});

@@ -40,6 +40,27 @@ export function gestures(el, { hold, swipe, double }) {
   });
 }
 
+/** Two fingers moving apart or together. start(target) returns the size to begin with, or 0 for nothing to
+ *  change there; move(size, y) gets the new one and the height between the fingers. The page itself never zooms */
+export function pinch(el, { start, move, end }) {
+  let from = 0, size = 0;
+  const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length !== 2) return;
+    from = apart(e.touches); size = from && start(e.touches[0].target);
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length < 2) return;
+    if (e.cancelable) e.preventDefault();
+    if (size) move(size * apart(e.touches) / from, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+  }, { passive: false });
+  for (const t of ['touchend', 'touchcancel']) el.addEventListener(t, e => {
+    if (size && e.touches.length < 2) { size = 0; end(); }
+  });
+  // Safari's own zoom
+  for (const t of ['gesturestart', 'gesturechange']) el.addEventListener(t, e => e.preventDefault(), { passive: false });
+}
+
 /** Rows that slide aside for buttons. sides(row) gives { left, right }: lists of { label, icon, cls, run };
  *  a swipe to the right uncovers the left ones. Falsy: this row stays put */
 export function swipeRows(el, sides) {

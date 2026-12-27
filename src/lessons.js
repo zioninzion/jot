@@ -102,7 +102,7 @@ export const lessons = [
     ],
     keys: [
       ['za · zc · zo', 'Toggle, close or open the fold at the cursor. The preview follows Vim.'],
-      ['gC · :Outline', 'Show or hide the outline beside the preview. The point you are on is marked. Click one to go there, in the preview and in Vim.'],
+      ['gC · :Outline', 'Show or hide the outline beside the preview. The point you are on is marked. Click one to go there, in the preview and in Vim. The triangle beside a point closes what is under it, and − at the top closes all.'],
       ['zM · zR', 'Close or open all folds.'],
       ['zn · zN', 'Fold only the notes, of this point or of all points. Every point and the scripture reading stay in view. The date, speaker and hymns fold under the title. In Vim, j and k then go from point to point. Press it again to open them.'],
       ['gO', 'Toggle outline only in the preview. Restore the previous folds, notes, study and open verses with the same shortcut. In Vim, j and k go from point to point meanwhile.'],
@@ -112,6 +112,11 @@ export const lessons = [
       [':typing · :JotTyping', 'Typing speed and time in this note and in all notes, for each speaker. Counting is on until you type :typing off. :typing report shows trends by week, each app and the phone, bursts, habits, slow letter pairs, corrections and abbreviations to learn.'],
       [':unused · :JotUnused', 'The shortcuts you have not used yet, and how often you used the others. The list of keys, g?, has them in color.'],
       [':abbrevs · :JotAbbrevs', 'Words you typed out although ~/.abbrev.vim has an abbreviation for them, what to type instead, and how often. The abbreviation also shows for a moment under a word you type out; :abbrevs off hides that. :typing off stops all of it.'],
+      [':abbrevs list', 'The words you put aside with gw, to give them an abbreviation later: gw on one there does that and takes it off.'],
+      [':typing points', 'Show words a minute beside each point in the outline (gC), or not.'],
+      [':undos · :JotUndos', 'What you undid and then typed over. p puts the lost lines below the cursor, Enter brings back that whole version.'],
+      ['gw', 'Give the word at the cursor, or the selection, an abbreviation. It works at once and is added to ~/.abbrev.vim. Enter alone keeps the word on a list for later.'],
+      ['gz', 'Text size and margins of the preview from the keyboard: + and -, < and >, 0 for the theme’s own, Esc when done.'],
       ['Aa', 'Adjust preview text size and side margins for the session. Choose “Use theme defaults” to reset both controls.'],
       [':JotStop · :JotPreview', 'Stop or start the live preview service. Verse and library lookups also use it.'],
     ],
@@ -127,6 +132,7 @@ export const lessons = [
       ['gB', 'Collapse all open verse blocks.', 'I. Grace — Eph. 1:7\nII. Faith — Rom. 10:17'],
     ],
     keys: [
+      ['gV', 'Open the reference at the cursor in bvim, in a tab of its own. q there brings you back.'],
       ['gb · gB', 'Toggle one point or the whole outline. Expanded blocks omit footnotes and leave the file unchanged. If any are open, gB closes them.'],
       ['1:18 · v. 4 · verse 10', 'Short forms inherit the previous book or chapter. Write the full reference to change context.'],
       ['gr', 'From a verse reference, find your other notes that mention it.'],

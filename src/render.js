@@ -85,12 +85,12 @@ export function render(lines) {
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return { cls: 'rule', indent: base, html: '' };
     let m;
     if ((m = /^\s*< (.*)$/.exec(line))) return { cls: 'note', indent: 0, html: text(m[1].trim()), flush: true };
-    if ((m = /^\s*>\s?(.*)$/.exec(line))) return { cls: 'quote', indent: base, html: text(m[1]) || '&nbsp;' };
+    if ((m = /^\s*>\s?(.*)$/.exec(line))) return { cls: 'quote', indent: base, html: text(m[1].trimEnd()) || '&nbsp;' };
     if ((m = /^(\s*)[-*+]\s+(.*)$/.exec(line))) {
       const deep = Math.floor(m[1].replace(/\t/g, '  ').length / 2);
-      return { cls: 'pt li', indent: base + 1 + deep, html: `<span class="mk">•</span>${text(m[2])}` };
+      return { cls: 'pt li', indent: base + 1 + deep, html: `<span class="mk">•</span>${text(m[2].trimEnd())}` };
     }
-    if ((m = /^\s*note\s*(\d+)\s*:\s*(.*)$/i.exec(line))) return { cls: 'note fn', indent: base + 1, html: `<span class="mk"><sup>${m[1]}</sup></span>${text(m[2])}` };
+    if ((m = /^\s*note\s*(\d+)\s*:\s*(.*)$/i.exec(line))) return { cls: 'note fn', indent: base, html: `<span class="mk"><sup>${m[1]}</sup></span>${text(m[2].trimEnd())}` }; // begins where any other note does
     if (/^\s*(Q\d+[:.]|@)\s/.test(line)) return { cls: 'q', indent: base, html: text(line.trim()) }; // study note
     if (FIND.test(line)) return { cls: 'find', indent: base, html: `<span class="mk">⌕</span>${escHtml(line.replace(FIND, '').trim()) || '…'}` };
     // someone else takes over: back to the margin

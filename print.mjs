@@ -41,7 +41,8 @@ i.r{font-style:normal;white-space:nowrap}
 a{color:inherit;text-decoration:none}`;
 
 const LABEL = /^(?:message|week|lesson|chapter|session|meeting|part|day)\s+\S+(?:\s+\S+){0,2}$/i;
-const META = /^(?:speakers?:|hymns?:|date:|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b)/i;
+const BY = /^(?:notes? by|note ?takers?):/i;
+const META = /^(?:speakers?:|notes? by:|note ?takers?:|hymns?:|date:|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b)/i;
 const abbr = (r) => BOOK_ABBR[r.book];
 const cv = (n) => `${Math.floor(n / 1000)}:${n % 1000}`;
 const span = ([a, b], one) => (one ? a % 1000 + (b > a ? `-${b % 1000}` : '') : cv(a) + (b <= a ? '' : Math.floor(a / 1000) === Math.floor(b / 1000) ? `-${b % 1000}` : `-${cv(b)}`));
@@ -81,8 +82,8 @@ async function versesHtml(list, left) {
 }
 
 /** One note as an <article>. verses: print the verses under each point; notes: false leaves out
- *  everything but the outline itself */
-export async function article(lines, title, { verses = false, notes = true } = {}) {
+ *  everything but the outline itself; by: who took the notes, unless a line at the top says so */
+export async function article(lines, title, { verses = false, notes = true, by = '' } = {}) {
   lines = lines.filter((l) => !PRIVATE.test(l));
   const blocks = render(lines), refs = noteRefs(lines), { byLine } = parseOutline(Text.of(lines.length ? lines : ['']));
   const point = (i) => (byLine.get(i + 1)?.rank >= 10 ? byLine.get(i + 1) : null);
@@ -105,6 +106,7 @@ export async function article(lines, title, { verses = false, notes = true } = {
   }
   const same = (l) => l.trim().replace(/^#+\s*/, '') === title;
   if (!name && title && !/^\d{4}-\d\d-\d\d-\d{6}$/.test(title) && !lines.some(same)) name = escHtml(title);
+  if (by && notes && !lines.slice(0, n).some((l) => BY.test(l.trim()))) meta.push(`Notes by ${escHtml(by)}`);
   const out = [];
   if (label || name || reading || meta.length) {
     out.push(`<header>${label && `<p>${label}</p>`}${name && `<h1>${name}</h1>`}${reading && `<p>${reading}</p>`}${notes ? meta.map((m) => `<p class="meta">${m}</p>`).join('') : ''}</header>`);

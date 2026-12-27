@@ -19,8 +19,8 @@ html:has(body.live), body.live { height: auto; overflow: visible; }
 .live .cm-ol10 { color: var(--main, var(--accent)); }
 .live :is(.cm-ol11, .cm-ol12, .cm-ol13, .cm-ol14, .cm-ol15, .cm-ol16) { color: var(--point, var(--fg)); }
 .ln.speaker { color: var(--speaker, var(--fg)); }
-.ln.fn { font-size: .92em; }
-.ln.fn .mk { text-align: right; }
+.ln.fn { font-size: .92em; margin: 0; }
+.ln.fn .mk { min-width: 0; margin-left: 0; padding-right: .2em; }
 .live sup { font-size: .68em; line-height: 0; color: var(--accent); padding-left: .08em; }
 .ln.speaker, .ln.q { font-weight: 600; }
 .ln.li .mk { color: var(--dim); }
@@ -69,9 +69,16 @@ body.live { --toc: clamp(150px, 24vw, 300px); }
 body.live.toc { padding-left: var(--toc); }
 #toc header { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 8px 18px; color: var(--dim); font-weight: 600; font-size: 12px; }
 #toc button { font: inherit; color: var(--fg); background: none; border: 0; cursor: pointer; }
+#toc header span { display: flex; }
 #toc header button { width: 26px; height: 26px; border-radius: 50%; color: var(--dim); font-size: 17px; line-height: 1; }
 #toc ol { list-style: none; margin: 0; padding: 0 8px 40px; overflow-y: auto; flex: 1; position: relative; }
-#toc li button { display: flex; gap: 6px; width: 100%; text-align: left; padding: 4px 10px 4px calc(10px + var(--in) * 14px); border-radius: 8px; }
+#toc li { position: relative; }
+#toc li[hidden] { display: none; }
+#toc li button[data-line] { display: flex; gap: 6px; width: 100%; text-align: left; padding: 4px 10px 4px calc(18px + var(--in) * 14px); border-radius: 8px; }
+#toc li .tw { position: absolute; z-index: 1; left: calc(var(--in) * 14px - 2px); top: 0; width: 20px; height: 26px; padding: 0; color: var(--dim); border-radius: 6px; }
+#toc li .tw::before { content: ''; display: inline-block; border: 4px solid transparent; border-top: 5px solid currentColor; border-bottom: 0; }
+#toc li .tw[aria-expanded=false]::before { transform: rotate(-90deg); }
+#toc li small { margin-left: auto; flex: none; font-size: 11px; line-height: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
 #toc li i { font-style: normal; color: var(--dim); flex: none; }
 #toc li i:empty { display: none; }
 #toc li span { min-width: 0; overflow-wrap: anywhere; }

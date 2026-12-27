@@ -57,6 +57,7 @@ Your folders are at the top of the list, each indented under the one it is in, w
 
 - **Reading** — Tap the **list icon** to jump, search, collapse or expand every point, show only the outline, read all verses without footnotes or enter focus mode. Tap **Aa** to adjust type, margins, spacing and optional vibration. Hold a reference for copy, insert, highlighting and related notes. Tap a verse to read its footnotes. Swipe from the left edge to return.
 - **Writing** — Double-tap a paragraph to edit it. Swipe right on a point to nest it or left to promote it. Tap the **eye** for a formatted preview that follows your current paragraph. **Verse** accepts a reference or phrase and supports multiple selections. Use **•••** above the keyboard to customize the toolbar, search quotes, toggle a paragraph’s margin or highlight selected words. The source uses `==words==` for highlights.
+- **Text size** — Pinch in a note to change the size of its text. The app itself does not zoom.
 - **Offline** — Pins, reading position, verse highlights, toolbar preferences and recent snapshots are local to this device. After the initial download, **Quote** searches your synced Mac quote folder, quoted excerpts and cached Bible footnotes. Mac version history and direct PDF generation need a connection. Formatted HTML, copying and device printing work offline.
 - **Hardware keyboard** — In reading mode use `gO`, `gb`, `gB`, `za`, `zM`, `zR`, `/`, `i` and `g?`. In the editor use Tab and Shift-Tab, Ctrl-J for the next point, Ctrl-L for a verse, Ctrl-F for a footnote, Ctrl-Q for quotes, Ctrl-T for time and Ctrl-D for margins. Esc finishes editing. Some browsers reserve shortcuts.
 
@@ -112,6 +113,8 @@ Verses printed in full under the points are left out, since a reference opens th
 - `p` the note, with your notes in smaller type under their points
 - `v` the same, with the verses written out in blue under each point. As in the printed ones, `cf.` references and a verse the point itself quotes are not repeated.
 - `o` only the outline, without your notes
+
+With your notes, the top says who took them: *Notes by* and the name of your Mac account. Another name goes in `local.json` as `"name"` (`"none"` for no name), and a line such as `Notes by: Sam` at the top of a note is used instead for that note.
 
 ```sh
 bin/jot pdf campus/romans                 # the same from the shell
@@ -219,6 +222,10 @@ Short references work too: `1:18`, `v. 4`, `vv. 10-12` and `verse 10` (“1 Pete
 
 For Nee and Lee quotes, press `Q` (`Ctrl-Q` while typing) and type a few words. It searches your quote folder first, then the Recovery Version footnotes, each with the best matches first; start with `nee`, `lee` or `ls` (Life-study) to narrow it. In the results, `o` runs the search on ministrybooks.org instead, and `v` does so in the volumes you choose: `cwwl 1958`, `cwwn 38`, `romans`, or part of a title (`npm run volumes` updates the list). Copy a paragraph there and press `gQ`: it asks for the source, inserts the quote and saves it to the folder.
 
+`gV` opens the reference at the cursor in [bvim](https://github.com/zioninzion/bvim) in a tab of its own, and `q` there brings you back. jot looks for `bvim` in your `$PATH`, then in `~/repos/bvim`; `let g:jot_bible = 'program'` in `~/.vimrc` names another program that takes a reference.
+
+**Typed over after an undo.** When you undo something and type on, `Ctrl-R` can no longer bring it back. `:undos` lists what was lost that way: `p` puts those lines below the cursor, `Enter` brings back that whole version. It does not work in a locked note.
+
 **Quotes to find later.** With no internet or no time, press `l` in the results (or in the list of volumes): the search goes into the note as a line, `Find: righteous judgment / lee; CWWL, 1958, vol. 1`. You can type such a line yourself; after the ` / ` come `nee`, `lee` or `ls` and any volumes (`cwwl 1958`, `romans`), separated by `;`. `gf`, or `jot find` in the shell, lists them from all notes. `Enter` goes to one and runs it on ministrybooks.org (`K` on the line does too, and `Q` searches your own quotes for it); copy the paragraph and press `gQ`, and the quote takes the line's place. The keys line shows how many are left. On the phone, **Find later** writes the line. They are left out of copies and PDFs.
 
 The quote folder is `~/jot-quotes` (`$JOT_QUOTES`). `gQ` writes to `saved.md`; any `.txt` or `.md` book you put there is searched too, cited by its file name.
@@ -239,15 +246,19 @@ Press `gO` (capital O) to show only the outline in the preview, including nested
 
 `:typing report` shows more: week by week, without the phone, the speed with and without what abbreviations wrote, corrections for each 100 characters, and how often you used an abbreviation where there was one; the same for each app since the beginning (Vim in the Mac app, Vim in a terminal, click and type, the phone; also for each Mac, if you use more than one); then, from Vim alone, bursts, which is typing without a pause of two seconds: how many, how long and how fast; habits that repeat, such as a character you type at the end of a line and take away again, one letter for another, or two in the wrong order; the letter pairs that are slowest and those you correct most (once they were typed 20 times), the time between characters, the abbreviations that would save the most keys, and shortcuts that are new to you. A correction counts when you delete right before the cursor and type on from there, not when you fix something later. For this, jot keeps sums for each letter pair, each habit and each day in `~/jot-notes/.typing-data-` and the name of the Mac and the month: never words or the order they came in. `:typing off` stops this too.
 
+`:typing points` shows words a minute beside each point in the outline (`gC`), from what you typed on the point and in the notes under it, on all Macs; type it again to hide them. A point needs five seconds of typing. The sums are in `~/jot-notes/.typing-points-` and the name of the Mac, with a hash in place of the point's words, and none are kept for a locked note.
+
+**New abbreviations.** `gw` on a word, or on selected words, asks for an abbreviation. It works at once and is added to the end of `~/.abbrev.vim` (or `$JOT_ABBREV`). Press Enter without one, and the word goes to a list for later, `abbrevs.md` in the notes folder; `:abbrevs list` opens it, and `gw` on a word there gives it one and takes it off.
+
 **Abbreviations you do not use.** When you type out a word in Vim although your abbreviation file has a shorter way, the abbreviation shows under it for a moment, in Vim and in the preview (`:abbrevs off` hides that, `:abbrevs on` brings it back). `:abbrevs` lists those words, with what to type instead, how often it happened and the extra keys. A word you go back into on the same line counts as what it has become: when `opo` wrote *oppose* and you change it to *opportunity*, `opp` shows. It looks at single words, with the same capitals. Only words that have an abbreviation are kept, with a number, in `~/jot-notes/.typed-out-` and the name of the Mac; `:typing off` stops this too.
 
 **Shortcuts you do not use.** `g?` shows in color the keys you have not used yet, and `:unused` lists them, then the others with how often you used them.
 
-Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). Every point is written out in full. It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.
+Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). Every point is written out in full. It marks the point you are on, and a click on a point goes there in the preview and in Vim. The triangle beside a point closes what is under it, and **−** at the top closes all points; this changes only the sidebar, not Vim's folds. jot remembers whether it is shown. `:typing points` adds words a minute to each point (see Typing data).
 
 Collapse with Vim's fold keys, and the preview follows: `za` toggles the point under the cursor, `zM` collapses all, `zR` expands all. `zn` folds only the notes under this point and `zN` all notes, so every point stays in view; the date, speaker and hymns fold under the title. Meanwhile `j` and `k` go from point to point, over blank lines. Press it again to open them.
 
-Click **Aa** in the preview to adjust text size and side margins for this session. For saved settings, use `:theme` to edit a custom theme’s `size` and `margin` in pixels. The theme’s `width` can add more space on wide screens. The preview displays curly quotes and apostrophes and turns `--` into an em dash while keeping the note source unchanged.
+Click **Aa** in the preview to adjust text size and side margins for this session, or press `gz` in Vim: `+` and `-` for the size, `<` and `>` for the margins, `0` for the theme's own, `Esc` when done. For saved settings, use `:theme` to edit a custom theme’s `size` and `margin` in pixels. The theme’s `width` can add more space on wide screens. The preview displays curly quotes and apostrophes and turns `--` into an em dash while keeping the note source unchanged.
 
 The preview indents the outline, follows the cursor, and shows Recovery Version verses and footnotes when you hover a reference. It is read-only and stops when Vim exits. It needs `npm run build` once.
 

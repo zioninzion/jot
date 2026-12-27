@@ -19,6 +19,7 @@ import { change as edit, hash, read, write as put } from './notes.mjs';
 import * as trash from './trash.mjs';
 import { NOTES, inside, isNote } from './trash.mjs';
 import * as typing from './typing.mjs';
+import * as opened from './opened.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url)), DIST = join(ROOT, 'dist');
 const PORT = +process.env.PORT || 4749;
@@ -119,7 +120,8 @@ async function themes() {
 
 /** Deletes, moves and what is done in the trash, in the order they were made on the phone */
 const study = (p) => p.replace(/(\.study)?\.md$/, '.study.md');
-const typingMoved = (to) => typing.moved(to).catch((e) => console.error(e)); // the note did move
+// the note did move, whatever happens to its data
+const dataMoved = async (to) => { for (const x of [opened, typing]) await x.moved(to).catch((e) => console.error(e)); };
 const did = new Map(); // key -> error, in case an answer got lost and they are sent again
 async function act({ op, path, to, files = [], id, ids = [] }) {
   if (op === 'delete') {
@@ -128,9 +130,9 @@ async function act({ op, path, to, files = [], id, ids = [] }) {
     if (files.some((f, i) => now[i] !== null && now[i] !== f.text && hash(now[i]) !== f.base)) throw new Error('it also changed on the Mac, so it was not deleted');
     for (const [i, f] of files.entries()) if (typeof f.text === 'string' && now[i] !== f.text) await write(f.path, f.text); // edits not sent before
     await trash.put(path);
-  } else if (op === 'move') { if (await trash.move(path, to)) await typingMoved((p) => (p === path ? to : p === study(path) ? study(to) : p)); }
+  } else if (op === 'move') { if (await trash.move(path, to)) await dataMoved((p) => (p === path ? to : p === study(path) ? study(to) : p)); }
   else if (op === 'mkdir') await trash.makeDir(path);
-  else if (op === 'movedir') { if (await trash.moveDir(path, to)) await typingMoved((p) => (p.startsWith(path + '/') ? to + p.slice(path.length) : p)); }
+  else if (op === 'movedir') { if (await trash.moveDir(path, to)) await dataMoved((p) => (p.startsWith(path + '/') ? to + p.slice(path.length) : p)); }
   else if (op === 'restore') await trash.restore(id);
   else if (op === 'rmdir') await trash.removeDir(path);
   else if (op === 'erase') await erase(path, { copy: false });
@@ -179,7 +181,7 @@ async function quoteStamp() {
 }
 
 const SEND = 3e6; // characters of notes in one answer; the phone gives up on one that takes too long
-async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], typed = [] }) {
+async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], typed = [], opened: seen, openedMark }) {
   const results = [], doneIdeas = [], doneOps = [];
   // a note is locked by a change, and then its old versions are erased
   for (const o of ops.filter((x) => x.op !== 'erase')) {
@@ -195,7 +197,9 @@ async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], 
   }
   for (const i of ideas) { await idea(i); doneIdeas.push(i.id); }
   const counted = await typing.record(typed, 'phone').then(() => true, (e) => { console.error(e); return false; });
+  if (seen) await opened.record(seen).catch((e) => console.error(e));
   const all = await allNotes(), notes = [];
+  const times = await opened.opened().catch(() => ({})), openedIs = hash(JSON.stringify(Object.entries(times).sort()));
   // what the notes are now, in a few letters: when the phone has just that, neither has to list them all
   const is = createHash('sha1').update(JSON.stringify([...all].map(([p, n]) => [p, n.rev, n.mtime, n.born]).sort((a, b) => (a[0] < b[0] ? -1 : 1)))).digest('hex');
   const same = !!mark && mark === is;
@@ -208,7 +212,7 @@ async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], 
     notes.push({ path, rev: n.rev, text: n.text });
   }
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
-  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, more, mark: more || mark && !same ? '' : is, list: !!mark && !same, gone: Object.keys(have).filter((p) => !all.has(p)), times: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), born: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.born])), speakers, themes: await themes(), open: await sent() };
+  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, more, mark: more || mark && !same ? '' : is, list: !!mark && !same, gone: Object.keys(have).filter((p) => !all.has(p)), times: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), born: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.born])), openedMark: openedIs, ...(openedMark !== undefined && openedMark !== openedIs && { opened: times }), speakers, themes: await themes(), open: await sent() };
 }
 
 /* the app's own files */

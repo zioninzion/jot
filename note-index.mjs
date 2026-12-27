@@ -13,6 +13,7 @@ import { hidden, shown } from './src/lock.js';
 import { bestLine, byTitle, prepared, rank } from './src/rank.js';
 import { sorted } from './src/sort.js';
 import { created } from './created.mjs';
+import { opened } from './opened.mjs';
 import { noteDoc, where } from './note-search.mjs';
 import { refLines, refsOf, verseQuery } from './verse-search.mjs';
 
@@ -87,12 +88,13 @@ export function visible(all, only = false) {
 }
 
 /** What is asked for: a verse, words or nothing, with in:FOLDER and sort:ORDER. {verse: is it one, sort: {by, back},
- *  found: [{path, file, time, title, created: when sorted by it, lines: [the numbers of those that show why]}]}, words best
+ *  found: [{path, file, time, title, created or opened: when sorted by it, lines: [the numbers of those that show why]}]}, words best
  *  first and else the last edited, if nothing else is asked for */
 export async function find(dir, q) {
   const { sort } = where(q), { verse, found } = await matches(dir, q);
   if (sort.by === 'created') { const when = await created(resolve(dir)); for (const n of found) n.created = when(n.path, n.born); }
-  return { verse, sort, found: sorted(found, sort, { edited: (n) => n.time, created: (n) => n.created, title: (n) => n.title }) };
+  if (sort.by === 'opened') { const when = await opened(resolve(dir)); for (const n of found) n.opened = when[n.path] || 0; }
+  return { verse, sort, found: sorted(found, sort, { edited: (n) => n.time, opened: (n) => n.opened, created: (n) => n.created, title: (n) => n.title }) };
 }
 async function matches(dir, q) {
   const { words, here, hidden: only } = where(q), want = /\d/.test(words) ? verseQuery(words) : null;

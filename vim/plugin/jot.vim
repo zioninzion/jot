@@ -1864,7 +1864,7 @@ let s:most_notes = 400
 let s:only_hidden = '\c\(^\|\s\)\zsis:hidden\ze\(\s\|$\)'
 " The order of the list, until Vim is closed: s and S in it, or sort:created in a search (src/sort.js)
 let s:sort = {'by': '', 'back': 0}
-let s:sorts = ['', 'created', 'title']
+let s:sorts = ['', 'opened', 'created', 'title']
 let s:sort_word = '\c\(^\|\s\)\zs-\?sort:\S*\ze\(\s\|$\)'
 function! s:NextSort(back) abort
   if a:back
@@ -1875,7 +1875,7 @@ function! s:NextSort(back) abort
 endfunction
 
 function! s:SortName() abort
-  return get({'edited': s:sort.back ? 'edited longest ago' : 'last edited', 'created': s:sort.back ? 'oldest first, by date created' : 'newest first, by date created', 'title': s:sort.back ? 'title, Z to A' : 'title'}, s:sort.by, '')
+  return get({'edited': s:sort.back ? 'edited longest ago' : 'last edited', 'opened': s:sort.back ? 'opened longest ago' : 'last opened', 'created': s:sort.back ? 'oldest first, by date created' : 'newest first, by date created', 'title': s:sort.back ? 'title, Z to A' : 'title'}, s:sort.by, '')
 endfunction
 
 function! s:Notes(asked) abort
@@ -1903,7 +1903,7 @@ function! s:Notes(asked) abort
   if l:ranked && type(l:found.sort.by) == v:t_string
     let s:sort = {'by': l:found.sort.by ==# 'best' ? '' : l:found.sort.by, 'back': l:found.sort.back ? 1 : 0}
   endif
-  let s:sorts = empty(l:want) || l:verse ? ['', 'created', 'title'] : ['', 'edited', 'created', 'title']
+  let s:sorts = empty(l:want) || l:verse ? ['', 'opened', 'created', 'title'] : ['', 'edited', 'opened', 'created', 'title']
   let l:hits = {}
   let l:place = {}
   let l:titles = {}
@@ -1930,7 +1930,7 @@ function! s:Notes(asked) abort
     let l:folder = fnamemodify(l:path[len(l:dir) + 1:], ':h')
     let l:when = get(l:made, l:path, 0) ? l:made[l:path] : getftime(l:path)
     call add(l:items, {'on': 0, 'note': 0, 'path': l:path, 'time': getftime(l:path), 'out': [],
-          \ 'label': strftime(get(l:made, l:path, 0) ? '%b %e, %Y  ' : '%b %e %l:%M %p  ', l:when) . (l:folder ==# '.' ? '' : l:folder . '/ '),
+          \ 'label': (has_key(l:made, l:path) && s:sort.by ==# 'opened' && !l:made[l:path] ? 'not opened yet   ' : strftime(get(l:made, l:path, 0) && s:sort.by ==# 'created' ? '%b %e, %Y  ' : '%b %e %l:%M %p  ', l:when)) . (l:folder ==# '.' ? '' : l:folder . '/ '),
           \ 'line': get(get(l:hits, l:path, []), 0, 0),
           \ 'text': [l:ranked ? l:titles[l:path] : s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
   endfor
@@ -3510,6 +3510,24 @@ function! s:InNotes(path) abort
   return stridx(l:path, l:dir) == 0 ? l:path[len(l:dir):] : l:path
 endfunction
 
+" When notes were opened, for sort:opened: opened.mjs reads it, and says what is in it. Going to and fro between a note
+" and its study note is not opening them again
+let s:seen = {}
+function! s:NoteOpened() abort
+  let l:path = s:InNotes(expand('%:p'))
+  if get(g:, 'jot_notes', 0) && &buftype ==# '' && l:path !~# '^/\|\(^\|/\)\.' && localtime() - get(s:seen, l:path, 0) > 60
+    let s:seen[l:path] = localtime()
+    call s:OpenedLine([localtime(), l:path])
+  endif
+endfunction
+
+function! s:OpenedLine(line) abort
+  try
+    call writefile([join(a:line, "\t")], s:NotesDir() . '/.opened-' . s:Mac(), 'a')
+  catch
+  endtry
+endfunction
+
 " In the order they were typed: those from the phone are written down later
 function! s:Runs() abort
   let l:lines = filereadable(s:TypingFile()) ? readfile(s:TypingFile()) : []
@@ -4496,6 +4514,7 @@ function! s:MoveNote(from, to) abort
   endif
   call s:Commit()
   call s:TypingMoved(a:from, a:to)
+  call s:OpenedLine([localtime(), s:InNotes(a:to), s:InNotes(a:from)])
   if filereadable(undofile(a:from))
     call rename(undofile(a:from), undofile(a:to))
   endif
@@ -5502,6 +5521,7 @@ augroup jot
     autocmd ModeChanged * call s:Queue()
   endif
   autocmd BufReadPost *.md call s:Opened()
+  autocmd BufEnter *.md call s:NoteOpened()
   autocmd BufReadPost,BufWritePost *.md call s:OnDisk()
   " a study note of a locked note is locked too
   autocmd BufNewFile *.study.md if s:LockedFile(s:MessageOf(expand('%:p'))) | call s:Guard() | call timer_start(0, {-> s:Ready('')}) | endif

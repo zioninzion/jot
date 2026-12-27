@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bestLine, plain, prepare, rank } from './rank.js';
@@ -123,5 +123,27 @@ test('sort: in a search: created, edited, title, either way round', async () => 
     assert.equal(names('sort:edited grace'), 'Moved Grace 2015-01-01-080000');
     assert.equal(names('sort:title'), '2015-01-01-080000 Grace Moved');
     assert.equal(names('grace').split(' ')[0], 'Grace');
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('sort:opened: from every Mac, moved notes and typing; what was never opened comes last', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jot-opened-'));
+  const names = (q) => JSON.parse(execFileSync('node', [new URL('../find-notes.mjs', import.meta.url).pathname, dir, q], { env: { ...process.env, JOT_CACHE: join(dir, '.cache') } })).notes.map(([p, , , t]) => `${p.slice(dir.length + 1, -3)} ${t}`).join(', ');
+  try {
+    for (const n of ['a', 'b', 'c', 'never', 'typed']) writeFileSync(join(dir, n + '.md'), 'grace');
+    writeFileSync(join(dir, '.opened-One'), '100\ta.md\n300\told.md\n150\ta.md\nbroken\n');
+    writeFileSync(join(dir, '.opened-Two'), '200\tb.md\n400\tc.md\told.md\n');
+    writeFileSync(join(dir, '.typing'), '240\t250\t5.0\t9\t\ttyped.md\t9\t0\n');
+    assert.equal(names('sort:opened grace'), 'c 300, typed 250, b 200, a 150, never 0');
+    assert.equal(names('-sort:opened'), 'a 150, b 200, typed 250, c 300, never 0');
+    // the program's own list: opened, moved, and made shorter without a change to what it says
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      const o = await import(${JSON.stringify(new URL('../opened.mjs', import.meta.url).href)}), assert = (await import('node:assert/strict')).default;
+      await o.record({ 'never.md': 500000, '../x.md': 1000 }); await o.moved((p) => (p === 'never.md' ? 'b.md' : p));
+      const now = await o.opened(); assert.equal(now['b.md'], 500000); assert(!('never.md' in now) && !('../x.md' in now));
+      for (let i = 0; i < 60; i++) await o.record(Object.fromEntries(Array.from({ length: 100 }, (_, n) => ['n' + n + '.md', (1000 + i) * 1000])));
+      const full = await o.opened(); assert.deepEqual(await o.opened(), full); assert.equal(full['n5.md'], 1059000); assert.equal(full['b.md'], 500000);`], { env: { ...process.env, JOT_NOTES: dir } });
+    const mine = readdirSync(dir).find((f) => f.startsWith('.opened-') && !/One|Two/.test(f));
+    assert(readFileSync(join(dir, mine), 'utf8').split('\n').length < 110);
   } finally { rmSync(dir, { recursive: true }); }
 });

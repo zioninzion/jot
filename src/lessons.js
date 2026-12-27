@@ -243,7 +243,7 @@ export const lessons = [
     ],
     keys: [
       ['gl · :JotNotes', 'Open the list, or start filtered with :JotNotes grace. Move with j and k. Press / to search text or references, Enter to open. Titles come first, then the exact words, then notes with all the words.'],
-      ['s · S', 'Sort the list by date edited, date created or title. S turns the order round. In a search, type sort:created, sort:edited or sort:title.'],
+      ['s · S', 'Sort the list by date edited, last opened, date created or title. S turns the order round. In a search, type sort:opened, sort:created, sort:edited or sort:title.'],
       ['gr', 'List notes mentioning the reference under your cursor.'],
       ['gx', 'Open the link under the cursor: another note, one in Apple Notes, a document or a web page.'],
       ['n · r · m', 'Create, rename or move to a folder. Tab completes folder names. A dot means the top folder.'],

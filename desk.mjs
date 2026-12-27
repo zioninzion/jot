@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ABBREV } from './abbrev-path.mjs';
 import { searchLibrary } from './library.mjs';
 import { find } from './note-index.mjs';
+import { record as sawOpen } from './opened.mjs';
 import { codec, ops as lock, ring } from './lock.mjs';
 import { change, hash, read } from './notes.mjs';
 import { hidden, locked, shown } from './src/lock.js';
@@ -62,9 +63,10 @@ async function open(args) {
 export const ops = {
   open: async ({ args = [] }) => ({ root: NOTES, ...await open(args) }),
   all: everything,
+  opened: ({ path }) => sawOpen({ [path]: Date.now() }),
   /** For the list: the first of what is found, without the text; line: the one that shows why */
-  find: async ({ q = '', most = 200 }) => Promise.all((await find(NOTES, q)).found.slice(0, most).map(async ({ path, title, time, created, lines: [at] }) =>
-    ({ path, title, updated: time, created, line: at ? shown(await read(path) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
+  find: async ({ q = '', most = 200 }) => Promise.all((await find(NOTES, q)).found.slice(0, most).map(async ({ path, title, time, created, opened, lines: [at] }) =>
+    ({ path, title, updated: time, created, opened, line: at ? shown(await read(path) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
   count: async () => (await files()).length,
   get: ({ path }) => (isNote(path) ? about(path) : null),
   /** null: as it was; {gone}; or the note as it is now */

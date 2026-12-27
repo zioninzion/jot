@@ -29,6 +29,12 @@ test('phone sync: many notes come in parts, newest first; nothing is listed when
     const mark = r.mark;
     r = await sync({ mark });
     assert.deepEqual([r.notes, r.gone, r.list, r.mark], [[], [], false, mark]);
+    // what the phone opened goes to the Mac, and what was opened anywhere comes back, once
+    r = await sync({ mark, opened: {}, openedMark: '' });
+    assert.deepEqual([r.opened, r.mark], [{}, mark]);
+    r = await sync({ mark, opened: { 'Classes/3.md': 5e11 }, openedMark: r.openedMark });
+    assert.deepEqual([r.opened, r.mark], [{ 'Classes/3.md': 5e11 }, mark]);
+    assert.equal((await sync({ mark, opened: {}, openedMark: r.openedMark })).opened, undefined);
     // something changed and something is gone: the phone is asked for its list, and then gets just that
     put('Classes/0.md', 'new', 1e9 + 9); rmSync(join(dir, 'Classes/1.md'));
     r = await sync({ mark });

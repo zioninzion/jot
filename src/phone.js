@@ -60,6 +60,8 @@ function drop(store, k) {
 const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, rec); };
 
 const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, was: the text of that version once it is dirty, dirty, time}
+let opened = { mark: '', told: 0, times: {} }; // when notes were last opened anywhere; told: up to when the Mac knows of look.recent
+const openedAt = (path) => Math.max(look.recent[path] || 0, opened.times[path] || 0);
 let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
 let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], sort: '', toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
@@ -219,17 +221,23 @@ async function sync() {
   busy = true; again = false; status();
   try {
     const have = {}, changes = [], sent = new Map(), sentIdeas = [...ideas], sentOps = [...ops], sentTyped = [...typed];
+    const seen = Object.entries(look.recent).filter(([, t]) => t > opened.told);
     flying = new Set(sentOps.map((o) => o.key));
     const short = mark && !ops.length && ![...notes.values()].some((n) => n.dirty || !n.base) ? mark : '';
     if (!short) for (const n of notes.values()) {
       if (n.base) have[n.path] = n.base;
       if (n.dirty) { changes.push({ path: n.path, base: n.base, was: n.was, text: n.text }); sent.set(n.path, n.text); }
     }
-    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, mark: short, changes, ideas: sentIdeas, typed: sentTyped, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
+    const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ have, mark: short, changes, ideas: sentIdeas, typed: sentTyped, opened: Object.fromEntries(seen), openedMark: opened.mark, ops: sentOps.map(({ show: _, ...o }) => ({ ...o, files: o.files?.map(({ kept, time, ...f }) => f) })) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status === 403 ? 'This phone is not signed in to Tailscale as you' : 'The Mac answered ' + r.status);
     const answer = await r.json();
     if (ring.ready()) await readLocked(answer.notes.map((n) => n.text));
     if (answer.typed && sentTyped.length) { typed = typed.filter((t) => !sentTyped.includes(t)); keepTyped(); }
+    if (answer.openedMark && (seen.length || answer.opened)) {
+      opened = { mark: answer.opened ? answer.openedMark : opened.mark, told: Math.max(opened.told, ...seen.map(([, t]) => t)), times: answer.opened || opened.times };
+      save('kv', opened, 'opened');
+      if (answer.opened && chosenSort().by === 'opened' && !$('#home').hidden) drawSoon();
+    }
     apply(answer, sent);
     mark = answer.mark && !ops.length && ![...notes.values()].some((n) => n.dirty) ? answer.mark : '';
     if (answer.more || answer.list) { again = true; if (answer.more) say(`Getting your notes: ${notes.size} of ${Object.keys(answer.times).length}`); }
@@ -507,14 +515,14 @@ function drawRows() {
     rows.push({ n, good, at });
   }
   rows.sort((a, b) => b.good - a.good); // found by words: the best first; else as they are
-  if (canSort()) rows = sorted(rows, sort, { edited: ({ n }) => n.time, created: ({ n }) => born(n), title: ({ n }) => about(n, 'head').title });
+  if (canSort()) rows = sorted(rows, sort, { edited: ({ n }) => n.time, opened: ({ n }) => openedAt(n.path), created: ({ n }) => born(n), title: ({ n }) => about(n, 'head').title });
   const found = rows.length;
   rows = rows.slice(0, most).map(({ n, good, at }) => {
     let hit = '';
     if (at || good && !byTitle(good)) { const lines = shown(n.text).split('\n'); hit = lines[at ? at - 1 : bestLine(q, lines)]?.trim() || ''; }
     const { title, who, line } = about(n, 'head'), subtitle = hit || line;
-    const when = sort.by === 'created' && canSort() ? born(n) : n.time;
-    const date = when ? new Date(when).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(when).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
+    const by = canSort() && sort.by, when = by === 'created' ? born(n) : by === 'opened' ? openedAt(n.path) : n.time;
+    const date = when ? new Date(when).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(when).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : by === 'opened' ? 'Not opened yet' : '';
     const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
     const pinned = look.pins.includes(n.path);
     return { html: `<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
@@ -1861,10 +1869,10 @@ document.addEventListener('keydown', e => {
 /* ── start ── */
 // a copy that is still there was not saved in time, so it is the newest
 await recover(localStorage, { get: async () => null, put: (_, { store, v, k }) => store1(store, v, k) }).catch((e) => console.error(e));
-const [n0, i0, sp, th, lk, op0, bin0, dirs0, lib, history0] = await Promise.all([tx('notes', 'readonly', (s) => s.getAll()), tx('ideas', 'readonly', (s) => s.getAll()), ...['speakers', 'themes', 'look', 'ops', 'bin', 'dirs', 'library', 'versions'].map((k) => tx('kv', 'readonly', (s) => s.get(k)))]);
+const [n0, i0, sp, th, lk, op0, bin0, dirs0, lib, history0, opened0] = await Promise.all([tx('notes', 'readonly', (s) => s.getAll()), tx('ideas', 'readonly', (s) => s.getAll()), ...['speakers', 'themes', 'look', 'ops', 'bin', 'dirs', 'library', 'versions', 'opened'].map((k) => tx('kv', 'readonly', (s) => s.get(k)))]);
 for (const n of n0) notes.set(n.path, n);
 ideas = i0; speakers = sp || speakers; themes = th || themes; look = { ...look, ...lk }; ops = op0 || ops; bin = bin0 || bin; dirs = dirs0 || dirs;
-library = lib || {}; versions = history0 || {};
+opened = opened0 || opened; library = lib || {}; versions = history0 || {};
 toolbar();
 history.replaceState(null, '');
 loaded = true;

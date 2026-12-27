@@ -373,6 +373,8 @@ async function showNote(id) {
   if (st && st.folds && st.folds.length) view.dispatch({ effects: st.folds.filter((f) => f.to <= state.doc.length).map((f) => foldEffect.of(f)) });
   afterLoad();
   view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) });
+  // for sort:opened; in the Mac app together with Vim and the phone (opened.mjs)
+  (desk.mac ? desk.opened(id) : get('kv', 'opened').then((t) => put('kv', { ...t, [id]: Date.now() }, 'opened'))).catch((e) => console.error(e));
 }
 
 /* ── locked and hidden notes, in the Mac app: lock.mjs has the key, this page only the text ── */
@@ -656,6 +658,7 @@ async function notesPalette(initial = '') {
   await saveNow();
   // the Mac app may have thousands: there the search is done outside (note-index.mjs)
   let notes = desk.mac ? [] : (await all('notes')).sort((a, b) => b.updated - a.updated);
+  const seen = desk.mac ? {} : await get('kv', 'opened') || {}, openedAt = (n) => (desk.mac ? n.opened : seen[n.id]) || 0;
   let armed = null;
   const docs = new Map(), gone = new Set(); // note -> what is searched; deleted here
   const p = palette({
@@ -669,7 +672,7 @@ async function notesPalette(initial = '') {
     items: async (typed) => {
       const said = sortIn(typed), sort = said.by ? said : sortIn(noteOrder), q = said.words;
       const found = desk.mac ? (await desk.notes.find(said.by ? typed : `${typed} ${noteOrder}`)).filter((n) => !gone.has(n.id)).map((item) => ({ item })) : q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
-      return (desk.mac ? found : sorted(found, sort, { edited: ({ item }) => item.updated, created: ({ item }) => item.created, title: ({ item }) => item.title }))
+      return (desk.mac ? found : sorted(found, sort, { edited: ({ item }) => item.updated, opened: ({ item }) => openedAt(item), created: ({ item }) => item.created, title: ({ item }) => item.title }))
         .slice(0, 200)
         .map(({ item: n }) => {
           let snip = '';
@@ -677,7 +680,7 @@ async function notesPalette(initial = '') {
             const lines = desk.mac ? [] : n.text.split('\n'), line = desk.mac ? n.line : (lines[bestLine(q, lines)] || '').trim(), i = line.toLowerCase().indexOf(q.trim().toLowerCase().split(/\s+/)[0]);
             snip = escHtml(line.slice(Math.max(0, i - 30), Math.max(0, i) + 60));
           }
-          return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${sort.by === 'created' ? 'created ' + ago(n.created) : ago(n.updated)}${snip ? ' · …' + snip + '…' : ''}`, value: n };
+          return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${sort.by === 'created' ? 'created ' + ago(n.created) : sort.by !== 'opened' ? ago(n.updated) : openedAt(n) ? 'opened ' + ago(openedAt(n)) : 'not opened yet'}${snip ? ' · …' + snip + '…' : ''}`, value: n };
         });
     },
     onPick: (n) => { closeOverlay(false); openNote(n.id); },

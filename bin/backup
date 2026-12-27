@@ -16,7 +16,7 @@ mirror() {
   # never mirror an empty folder over a good copy
   [ -n "$(find . -name '.?*' -prune -o -type f -name '*.md' -print | head -1)" ] || exit 0
   mkdir -p "$copy/notes" &&
-    rsync -a --delete --exclude .git --exclude .trash --exclude '.versions-*' --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/"
+    rsync -a --delete --exclude .git --exclude .trash --exclude '.versions-*' --exclude '.opened-*' --exclude '.*.sw?' --exclude '*~' --exclude .DS_Store ./ "$copy/notes/"
 }
 books() { if [ -d "$quotes" ]; then rsync -a "$quotes/" "$copy/quotes/"; fi; }
 
@@ -33,7 +33,7 @@ find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null
 mkdir "$lock" 2>/dev/null || exit 0
 trap 'rmdir "$lock"' EXIT
 
-printf '%s\n' '.*.sw?' '*~' .DS_Store .trash .stfolder '.syncthing.*' '.versions-*' > .git/info/exclude
+printf '%s\n' '.*.sw?' '*~' .DS_Store .trash .stfolder '.syncthing.*' '.versions-*' '.opened-*' > .git/info/exclude
 git add -A &&
   { git diff --cached --quiet || git -c user.name=jot -c user.email=jot@localhost commit -q --no-verify --no-gpg-sign -m "$(date '+%Y-%m-%d %H:%M')"; } || exit 1
 

@@ -13,6 +13,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { created } from './created.mjs';
 import { erase } from './lock.mjs';
 import { change as edit, hash, read, write as put } from './notes.mjs';
 import * as trash from './trash.mjs';
@@ -58,7 +59,7 @@ function backUp() {
 
 const seen = new Map(); // path -> {stamp, rev, text, mtime}
 async function allNotes() {
-  const out = new Map();
+  const out = new Map(), when = await created(NOTES);
   for (const p of await readdir(NOTES, { recursive: true })) {
     if (!isNote(p)) continue;
     const s = await stat(join(NOTES, p)).catch(() => null);
@@ -70,6 +71,7 @@ async function allNotes() {
       if (text === null) continue;
       n = { stamp, text, rev: hash(text), mtime: s.mtimeMs };
     }
+    n.born = when(p, s.birthtimeMs);
     out.set(p, n);
   }
   seen.clear();
@@ -195,7 +197,7 @@ async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], 
   const counted = await typing.record(typed, 'phone').then(() => true, (e) => { console.error(e); return false; });
   const all = await allNotes(), notes = [];
   // what the notes are now, in a few letters: when the phone has just that, neither has to list them all
-  const is = createHash('sha1').update(JSON.stringify([...all].map(([p, n]) => [p, n.rev, n.mtime]).sort((a, b) => (a[0] < b[0] ? -1 : 1)))).digest('hex');
+  const is = createHash('sha1').update(JSON.stringify([...all].map(([p, n]) => [p, n.rev, n.mtime, n.born]).sort((a, b) => (a[0] < b[0] ? -1 : 1)))).digest('hex');
   const same = !!mark && mark === is;
   for (const r of results) if (r.rev) have[r.path] = r.copy || r.sent ? null : r.rev;
   let size = 0, more = false;
@@ -206,7 +208,7 @@ async function sync({ have = {}, mark = '', changes = [], ideas = [], ops = [], 
     notes.push({ path, rev: n.rev, text: n.text });
   }
   const speakers = (await readFile(join(NOTES, '.speakers'), 'utf8').catch(() => '')).split('\n').filter((l) => l.trim());
-  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, more, mark: more || mark && !same ? '' : is, list: !!mark && !same, gone: Object.keys(have).filter((p) => !all.has(p)), times: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), speakers, themes: await themes(), open: await sent() };
+  return { quoteStamp: await quoteStamp().catch(() => null), results, typed: counted, ideas: doneIdeas, ops: doneOps, dirs: await trash.dirs(), trash: (await trash.list()).map(({ text, ...t }) => ({ ...t, text: text.slice(0, 3000) })), notes, more, mark: more || mark && !same ? '' : is, list: !!mark && !same, gone: Object.keys(have).filter((p) => !all.has(p)), times: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.mtime])), born: mark ? {} : Object.fromEntries([...all].map(([p, n]) => [p, n.born])), speakers, themes: await themes(), open: await sent() };
 }
 
 /* the app's own files */

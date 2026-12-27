@@ -97,3 +97,31 @@ test('the notes index: only changed notes are read again; in:FOLDER; Find: lines
     assert.equal(names('grace'), 'c.md');
   } finally { rmSync(dir, { recursive: true }); rmSync(cache, { recursive: true }); }
 });
+
+test('sort: in a search: created, edited, title, either way round', async () => {
+  const { nameDate, sortIn, sorted } = await import('./sort.js');
+  assert.deepEqual(sortIn('sort:created grace'), { words: 'grace', by: 'created', back: false });
+  assert.deepEqual(sortIn('in:x -sort:mod a b'), { words: 'in:x  a b', by: 'edited', back: true });
+  assert.deepEqual(sortIn('grace sort:'), { words: 'grace', by: null, back: false });
+  assert.equal(sortIn('resort:created').words, 'resort:created');
+  assert.equal(nameDate('a/2026-12-26-084750.study.md'), +new Date(2026, 11, 26, 8, 47, 50));
+  assert.equal(nameDate('Grace.md'), null);
+  assert.deepEqual(sorted(['b 10', 'Study: b 2', 'A'], { by: 'title', back: false }, { title: (t) => t }), ['A', 'Study: b 2', 'b 10']);
+  const dir = mkdtempSync(join(tmpdir(), 'jot-sort-')), git = (at, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], { cwd: dir, env: { ...process.env, GIT_COMMITTER_DATE: `${at} +0000`, GIT_AUTHOR_DATE: `${at} +0000` } });
+  const run = (q) => JSON.parse(execFileSync('node', [new URL('../find-notes.mjs', import.meta.url).pathname, dir, q], { env: { ...process.env, JOT_CACHE: join(dir, '.cache') } })).notes;
+  const names = (q) => run(q).map(([p]) => p.slice(dir.length + 1, -3)).join(' ');
+  try {
+    // created: begun as another name in the history, by its name, and only now
+    writeFileSync(join(dir, 'x.md'), 'grace, and more of it\n'); git(1e9, 'init', '-q'); git(1e9, 'add', 'x.md'); git(1e9, 'commit', '-qm', 'x', '--no-gpg-sign');
+    git(1.1e9, 'mv', 'x.md', 'Moved.md'); git(1.1e9, 'commit', '-qm', 'y', '--no-gpg-sign');
+    writeFileSync(join(dir, '2015-01-01-080000.md'), 'About\ngrace'); writeFileSync(join(dir, 'Grace.md'), 'z');
+    const now = Date.now() / 1000;
+    [['Moved', 1], ['2015-01-01-080000', 3], ['Grace', 2]].forEach(([n, ago]) => utimesSync(join(dir, n + '.md'), now + 100 - ago, now + 100 - ago));
+    assert.equal(names('sort:created'), 'Grace 2015-01-01-080000 Moved');
+    assert.equal(run('sort:created')[2][3], 1e9);
+    assert.equal(names('-sort:created grace'), 'Moved 2015-01-01-080000 Grace');
+    assert.equal(names('sort:edited grace'), 'Moved Grace 2015-01-01-080000');
+    assert.equal(names('sort:title'), '2015-01-01-080000 Grace Moved');
+    assert.equal(names('grace').split(' ')[0], 'Grace');
+  } finally { rmSync(dir, { recursive: true }); }
+});

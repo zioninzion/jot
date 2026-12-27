@@ -22,6 +22,7 @@ import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outl
 import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
 import { bestLine, prepare, rank } from './rank.js';
+import { orders, sorted, sortIn } from './sort.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, authorOf, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -603,9 +604,18 @@ function palette(opts) {
   const list = h('div', { class: 'pal-list' });
   const prev = h('div', { class: 'pal-prev' });
   const foot = h('div', { class: 'pal-foot', html: opts.foot || '' });
-  const box = h('div', { class: 'pal' + (opts.wide ? ' wide' : '') }, input, h('div', { class: 'pal-body' }, list, opts.preview ? prev : null), foot);
+  const clear = h('button', { type: 'button', class: 'pal-clear', title: 'Clear', 'aria-label': 'Clear the search', html: icon('clear'), onmousedown: (e) => e.preventDefault(), onclick: () => { input.value = ''; sel = 0; draw(); input.focus(); } });
+  // opts.orders(query) => [[value, name], ...], opts.order(query): the one in use, opts.onOrder(value)
+  const order = opts.orders && h('select', { class: 'pal-order', title: 'Sort (Ctrl-S)', 'aria-label': 'Sort', onchange: () => { opts.onOrder(order.value); sel = 0; draw(); input.focus(); }, onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); input.focus(); } } });
+  const box = h('div', { class: 'pal' + (opts.wide ? ' wide' : '') }, h('div', { class: 'pal-top' }, input, clear, order), h('div', { class: 'pal-body' }, list, opts.preview ? prev : null), foot);
   let sel = 0, rows = [], asked = 0;
   const draw = async () => {
+    clear.hidden = !input.value;
+    if (order) {
+      const all = opts.orders(input.value), at = opts.order(input.value);
+      order.replaceChildren(...all.map(([value, name]) => h('option', { value }, name)));
+      order.value = all.some(([v]) => v === at) ? at : '';
+    }
     const n = ++asked, got = await opts.items(input.value);
     if (n !== asked) return; // something more was typed meanwhile
     rows = got;
@@ -621,6 +631,7 @@ function palette(opts) {
     if (k === 'Escape' || (e.ctrlKey && k === '[')) { e.preventDefault(); closeOverlay(); }
     else if (k === 'ArrowDown' || (e.ctrlKey && (k === 'n' || k === 'j'))) { e.preventDefault(); sel = Math.min(rows.length - 1, sel + 1); draw(); }
     else if (k === 'ArrowUp' || (e.ctrlKey && (k === 'p' || k === 'k'))) { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+    else if (k === 'Tab' && !e.shiftKey && opts.orders) { e.preventDefault(); order.focus(); }
     else if (opts.keys && c && opts.keys[k.toLowerCase()]) { e.preventDefault(); opts.keys[k.toLowerCase()](rows[sel] && rows[sel].value, input.value, e); }
     else if (k === 'Enter') { e.preventDefault(); if (opts.onEnter) opts.onEnter(rows[sel] && rows[sel].value, input.value, e); else if (rows[sel]) opts.onPick(rows[sel].value, e); }
   });
@@ -628,7 +639,7 @@ function palette(opts) {
   input.value = opts.initial || '';
   focusLater(input);
   draw();
-  return { redraw: draw, input };
+  return { redraw: draw, input, top: () => { sel = 0; draw(); } };
 }
 
 const ago = (t) => {
@@ -640,6 +651,7 @@ const ago = (t) => {
   return new Date(t).toLocaleDateString();
 };
 
+let noteOrder = ''; // the order of the notes list, until the app is closed; a search can say another (sort:created)
 async function notesPalette(initial = '') {
   await saveNow();
   // the Mac app may have thousands: there the search is done outside (note-index.mjs)
@@ -650,10 +662,14 @@ async function notesPalette(initial = '') {
     placeholder: 'Open note…  (Enter open · Ctrl-N new · Ctrl-D delete)',
     initial,
     empty: 'no notes yet — just start typing',
-    foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete' + (desk.mac ? ' · <b>is:hidden</b> hidden notes' : ''),
-    items: async (q) => {
-      const found = desk.mac ? (await desk.notes.find(q)).filter((n) => !gone.has(n.id)).map((item) => ({ item })) : q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
-      return found
+    foot: '<b>Enter</b> open · <b>Ctrl-N</b> new note · <b>Ctrl-D</b> ×2 delete · <b>Ctrl-S</b> sort' + (desk.mac ? ' · <b>is:hidden</b> hidden notes' : ''),
+    orders: (q) => orders(!!sortIn(q).words),
+    order: (q) => { const s = sortIn(q); return s.by ? (s.by === 'best' ? '' : `${s.back ? '-' : ''}sort:${s.by}`) : noteOrder; },
+    onOrder: (o) => { noteOrder = o; },
+    items: async (typed) => {
+      const said = sortIn(typed), sort = said.by ? said : sortIn(noteOrder), q = said.words;
+      const found = desk.mac ? (await desk.notes.find(said.by ? typed : `${typed} ${noteOrder}`)).filter((n) => !gone.has(n.id)).map((item) => ({ item })) : q.trim() ? rank(notes, q, (n) => (docs.get(n) || docs.set(n, prepare(n.title, n.text)).get(n)), true) : notes.map((item) => ({ item }));
+      return (desk.mac ? found : sorted(found, sort, { edited: ({ item }) => item.updated, created: ({ item }) => item.created, title: ({ item }) => item.title }))
         .slice(0, 200)
         .map(({ item: n }) => {
           let snip = '';
@@ -661,11 +677,18 @@ async function notesPalette(initial = '') {
             const lines = desk.mac ? [] : n.text.split('\n'), line = desk.mac ? n.line : (lines[bestLine(q, lines)] || '').trim(), i = line.toLowerCase().indexOf(q.trim().toLowerCase().split(/\s+/)[0]);
             snip = escHtml(line.slice(Math.max(0, i - 30), Math.max(0, i) + 60));
           }
-          return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${ago(n.updated)}${snip ? ' · …' + snip + '…' : ''}`, value: n };
+          return { label: `${escHtml(n.title)}${n.id === cur.id ? ' <i>(current)</i>' : ''}${armed === n.id ? ' <b class="warn">— Ctrl-D again to delete</b>' : ''}`, detail: `${sort.by === 'created' ? 'created ' + ago(n.created) : ago(n.updated)}${snip ? ' · …' + snip + '…' : ''}`, value: n };
         });
     },
     onPick: (n) => { closeOverlay(false); openNote(n.id); },
     keys: {
+      // the next order; with Shift, the same one the other way round
+      s: (n, q, e) => {
+        const all = orders(!!sortIn(q).words).map(([o]) => o), one = noteOrder.replace('-', '');
+        const ways = all.filter((o) => o[0] !== '-');
+        noteOrder = e.shiftKey ? (noteOrder[0] === '-' ? one : '-' + (one || 'sort:edited')) : ways[(Math.max(0, ways.indexOf(one)) + 1) % ways.length];
+        p.top();
+      },
       n: () => { closeOverlay(); newNote(); },
       d: async (n) => {
         if (!n) return;

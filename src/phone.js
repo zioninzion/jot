@@ -18,6 +18,7 @@ import { findHymns, hymnOnLine, hymnUrl, stanzas } from '../hymn-search.mjs';
 import { verseQuery, refsOf, refLines } from '../verse-search.mjs';
 import { bestLine, byTitle, parse, prepare, rank, score } from './rank.js';
 import { noteDoc, where } from '../note-search.mjs';
+import { nameDate, orders, sorted, sortIn } from './sort.js';
 
 const $ = (s) => document.querySelector(s);
 const say = (text) => { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { t.hidden = true; }, 3200); };
@@ -26,6 +27,7 @@ for (const [name,symbol,label] of [
   ['help','help','Mobile tutorial'], ['idea','idea','New idea'], ['new','compose','New note'],
   ['jump','list','Navigate outline'], ['undo','undo','Undo'], ['redo','redo','Redo'],
   ['previewToggle','eye','Preview'], ['done','check','Done'], ['edit','compose','Edit'],
+  ['clear','clear','Clear the search'], ['sort','sort','Sort'],
 ]) iconButton(name,symbol,label);
 $('.back').innerHTML = icon('back');
 $('.back').setAttribute('aria-label','Back to notes');
@@ -60,7 +62,7 @@ const leave = () => { for (const rec of saving.values()) keepCopy(localStorage, 
 const notes = new Map(); // path -> {path, text, base: the Mac's version it is based on, or null, was: the text of that version once it is dirty, dirty, time}
 let dirs = []; // the Mac's folders, empty ones too
 let ops = [], bin = []; // deletes, moves... still to be done on the Mac; its trash
-let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
+let ideas = [], speakers = [], themes = { all: { dark: { theme: 'dark' } }, now: 'dark' }, look = { theme: '', size: 18, margin: 16, spacing: 1.55, pins: [], recent: {}, positions: {}, marks: [], byName: [], shut: [], sort: '', toolbar: ['Next', '⇤', '⇥', 'Note ¹', 'Verse'] };
 
 const textOf = (path) => { const t = notes.get(path)?.text ?? ''; return edits.get(path)?.text ?? (locked(t) ? plain1.get(t) ?? '' : t); };
 const linesOf = (path) => textOf(path).split('\n');
@@ -210,7 +212,9 @@ function status() {
 }
 function syncSoon(ms = 1200) { clearTimeout(soon); soon = setTimeout(sync, ms); status(); }
 
+let loaded = false; // before that, the Mac would be told that there are no notes here, and not what is gone
 async function sync() {
+  if (!loaded) return;
   if (busy) { again = true; return; }
   busy = true; again = false; status();
   try {
@@ -296,7 +300,7 @@ function apply(r, sent) {
   for (const { path, rev, text } of stale ? [] : r.notes) {
     const n = notes.get(path);
     if (n?.dirty) { if (n.text === text) { n.dirty = false; n.base = rev; n.was = undefined; save('notes', { ...n }); } continue; } // settled at the next sync
-    const now = { path, text, base: rev, dirty: false, time: r.times[path] };
+    const now = { path, text, base: rev, dirty: false, time: r.times[path], born: r.born?.[path] };
     notes.set(path, now); save('notes', { ...now });
     // locked on another device: nothing that can be read stays here
     if (locked(text) && versions[path]) { delete versions[path]; save('kv', versions, 'versions'); }
@@ -304,7 +308,7 @@ function apply(r, sent) {
     redraw = true;
   }
   for (const path of stale ? [] : r.gone) if (notes.has(path) && !notes.get(path).dirty) { notes.delete(path); drop('notes', path); redraw = true; }
-  for (const [path, time] of stale ? [] : Object.entries(r.times)) { const n = notes.get(path); if (n && !n.dirty && n.time !== time) { n.time = time; save('notes', { ...n }); redraw = true; } }
+  for (const [path, time] of stale ? [] : Object.entries(r.times)) { const n = notes.get(path); const born = r.born?.[path] ?? n?.born; if (n && !n.dirty && (n.time !== time || n.born !== born)) { n.time = time; n.born = born; save('notes', { ...n }); redraw = true; } }
   ideas = ideas.filter((i) => !r.ideas.includes(i.id));
   r.ideas.forEach((id) => drop('ideas', id));
   speakers = r.speakers; save('kv', speakers, 'speakers');
@@ -469,17 +473,30 @@ function ready() {
 $('#find').addEventListener('focus', ready);
 const MOST = 150; // rows drawn at first
 let most = MOST, drawnFor = '';
+/** The order that is chosen, unless the search says one (sort:created) */
+const chosenSort = () => sortIn(folder && look.byName.includes(folder) && !where($('#find').value).words ? 'sort:title' : look.sort);
+const canSort = () => folder !== null && collection !== 'Questions' && (collection !== 'Recent' || !!where($('#find').value).words);
+$('#sort').onclick = () => {
+  const now = chosenSort(), is = (o) => { const s = sortIn(o); return (s.by || '') === (now.by || '') && s.back === now.back; };
+  menu('Sort notes', orders(!!where($('#find').value).words).map(([o, name]) => [(is(o) ? '✓ ' : '') + name, () => {
+    look.sort = o; look.byName = look.byName.filter((d) => d !== folder); prefs(); drawList(); $('#list').scrollTop = 0;
+  }]));
+};
+$('#clear').onclick = () => { clearTimeout(finding); $('#find').value = ''; drawList(); $('#list').scrollTop = 0; $('#find').focus({ preventScroll: true }); };
 function drawRows() {
-  const { words: q, here, hidden: asked } = where($('#find').value.trim()), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
-  const view = JSON.stringify([q, folder, loose, collection, veiled, asked]);
+  const { words: q, here, hidden: asked, sort: said } = where($('#find').value.trim()), sort = said.by ? said : chosenSort(), verse = q && /\d/.test(q) ? verseQuery(q) : null, want = parse(q);
+  const view = JSON.stringify([q, folder, loose, collection, veiled, asked, sort]);
+  $('#clear').hidden = !$('#find').value;
+  $('#sort').hidden = !canSort();
+  $('#sort').classList.toggle('on', !!sort.by && sort.by !== 'best');
   if (view !== drawnFor) { drawnFor = view; most = MOST; }
   drawFolders();
   if (folder === null) return drawBin();
   if (collection === 'Questions') return questions(q);
   let rows = [];
   const time = n => collection === 'Recent' ? look.recent[n.path] : n.time;
-  const byName = folder && look.byName.includes(folder);
-  for (const n of [...notes.values()].sort((a,b) => byName ? a.path.localeCompare(b.path, undefined, { numeric:true }) : (time(b) || 0) - (time(a) || 0))) {
+  const born = (n) => n.born ?? nameDate(n.path) ?? n.time;
+  for (const n of [...notes.values()].sort((a,b) => (time(b) || 0) - (time(a) || 0))) {
     if (collection === 'Pinned' && !look.pins.includes(n.path) || collection === 'Recent' && !look.recent[n.path]) continue;
     if (folder && !inDir(n.path, folder) || loose && dirOf(n.path) || !here(n.path) || isHidden(n.path) !== (veiled || asked)) continue;
     let good = 0, at = 0;
@@ -490,12 +507,14 @@ function drawRows() {
     rows.push({ n, good, at });
   }
   rows.sort((a, b) => b.good - a.good); // found by words: the best first; else as they are
+  if (canSort()) rows = sorted(rows, sort, { edited: ({ n }) => n.time, created: ({ n }) => born(n), title: ({ n }) => about(n, 'head').title });
   const found = rows.length;
   rows = rows.slice(0, most).map(({ n, good, at }) => {
     let hit = '';
     if (at || good && !byTitle(good)) { const lines = shown(n.text).split('\n'); hit = lines[at ? at - 1 : bestLine(q, lines)]?.trim() || ''; }
     const { title, who, line } = about(n, 'head'), subtitle = hit || line;
-    const date = n.time ? new Date(n.time).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(n.time).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
+    const when = sort.by === 'created' && canSort() ? born(n) : n.time;
+    const date = when ? new Date(when).toLocaleDateString([], { month:'short', day:'numeric', ...(new Date(when).getFullYear() !== new Date().getFullYear() ? {year:'numeric'} : {}) }) : '';
     const details = [date, folder ? dirOf(n.path).slice(folder.length + 1) : dirOf(n.path), who].filter(Boolean).join('   ·   ');
     const pinned = look.pins.includes(n.path);
     return { html: `<div class="row" data-path="${escHtml(n.path)}" role="button" tabindex="0">
@@ -753,7 +772,7 @@ function folderMenu(d) {
     ['New folder inside', () => addFolder(d)],
     ['Rename', () => renameFolder(d)],
     ['Move into another folder', () => moveSheet([], (to) => moveFolder(d, (to ? to + '/' : '') + leaf(d)), d)],
-    [byName ? 'Sort by newest' : 'Sort by name', () => { look.byName = byName ? look.byName.filter((x) => x !== d) : [...look.byName, d]; prefs(); if (folder !== d) collection = ''; enter(d); }],
+    [byName ? 'Sort as other folders' : 'Sort by name', () => { look.byName = byName ? look.byName.filter((x) => x !== d) : [...look.byName, d]; prefs(); if (folder !== d) collection = ''; enter(d); }],
     ['Move folder to Trash', () => trashFolder(d)],
   ]);
 }
@@ -1848,6 +1867,7 @@ ideas = i0; speakers = sp || speakers; themes = th || themes; look = { ...look, 
 library = lib || {}; versions = history0 || {};
 toolbar();
 history.replaceState(null, '');
+loaded = true;
 fit(); dress(); show('home'); sync();
 if (!look.tourDismissed) invite();
 navigator.storage?.persist?.();

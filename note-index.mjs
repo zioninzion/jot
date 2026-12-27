@@ -11,6 +11,8 @@ import { join, resolve } from 'node:path';
 import { titleOf } from './src/edit.js';
 import { hidden, shown } from './src/lock.js';
 import { bestLine, byTitle, prepared, rank } from './src/rank.js';
+import { sorted } from './src/sort.js';
+import { created } from './created.mjs';
 import { noteDoc, where } from './note-search.mjs';
 import { refLines, refsOf, verseQuery } from './verse-search.mjs';
 
@@ -47,14 +49,14 @@ async function load(file) {
   return k;
 }
 
-/** Every note: [{path: in the folder, file, time, ...what `kind` gives}], newest first */
+/** Every note: [{path: in the folder, file, time, born: the file's own date, ...what `kind` gives}], newest first */
 export async function notes(dir, kind) {
   const { make, open } = KINDS[kind], top = resolve(dir);
   const at = join(CACHE, `${createHash('sha1').update(top).digest('hex').slice(0, 12)}-${kind}.json`), k = await load(at);
   const paths = (await readdir(top, { recursive: true })).filter((f) => f.endsWith('.md') && !/(^|\/)\./.test(f));
   const all = (await Promise.all(paths.map(async (path) => {
     const file = join(top, path), s = await stat(file).catch(() => null);
-    return s?.isFile() ? { path, file, time: s.mtimeMs, stamp: `${s.mtimeMs} ${s.size} ${s.ino}` } : null;
+    return s?.isFile() ? { path, file, time: s.mtimeMs, born: s.birthtimeMs, stamp: `${s.mtimeMs} ${s.size} ${s.ino}` } : null;
   }))).filter(Boolean);
   const now = new Map();
   for (const n of all) {
@@ -84,12 +86,18 @@ export function visible(all, only = false) {
   return all.filter((n) => (gone.has(n.path) || gone.has(n.path.replace(/\.study\.md$/, '.md'))) === only);
 }
 
-/** What is asked for: a verse, words or nothing, with in:FOLDER. {verse: is it one, found: [{path, file, time, title,
- *  lines: [the numbers of those that show why]}]}, words best first, else newest first */
+/** What is asked for: a verse, words or nothing, with in:FOLDER and sort:ORDER. {verse: is it one, sort: {by, back},
+ *  found: [{path, file, time, title, created: when sorted by it, lines: [the numbers of those that show why]}]}, words best
+ *  first and else the last edited, if nothing else is asked for */
 export async function find(dir, q) {
+  const { sort } = where(q), { verse, found } = await matches(dir, q);
+  if (sort.by === 'created') { const when = await created(resolve(dir)); for (const n of found) n.created = when(n.path, n.born); }
+  return { verse, sort, found: sorted(found, sort, { edited: (n) => n.time, created: (n) => n.created, title: (n) => n.title }) };
+}
+async function matches(dir, q) {
   const { words, here, hidden: only } = where(q), want = /\d/.test(words) ? verseQuery(words) : null;
   const about = visible(await notes(dir, 'about'), only).filter((n) => here(n.path));
-  const out = ({ path, file, time, title }, lines) => ({ path, file, time, title, lines });
+  const out = ({ path, file, time, born, title }, lines) => ({ path, file, time, born, title, lines });
   if (want) return { verse: true, found: about.map((n) => out(n, refLines(n.refs, want))).filter((n) => n.lines.length) };
   if (!words) return { verse: false, found: about.map((n) => out(n, [])) };
   const known = new Map(about.map((n) => [n.path, n])), all = (await notes(dir, 'words')).filter((n) => known.has(n.path));

@@ -102,6 +102,12 @@ body.olfocus .ol-row.sel { outline: 1px solid var(--accent); outline-offset: -1p
 .pal { width: min(640px, 94vw); background: var(--panel); border: 1px solid var(--faint); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.45); overflow: hidden; display: flex; flex-direction: column; max-height: 76vh; }
 .pal.wide { width: min(1000px, 96vw); }
 .pal-in { font: 16px var(--ui); padding: 14px 16px; border: 0; border-bottom: 1px solid var(--faint); background: transparent; color: var(--fg); outline: none; }
+.pal-top { display: flex; align-items: center; border-bottom: 1px solid var(--faint); }
+.pal-top .pal-in { flex: 1; min-width: 0; border: 0; }
+.pal-top .pal-clear { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; margin-right: 8px; border: 0; background: none; color: var(--dim); cursor: pointer; }
+.pal-top .pal-clear[hidden] { display: none; }
+.pal-top .pal-clear .glyph { width: 18px; height: 18px; }
+.pal-order { flex: none; max-width: 45%; margin-right: 14px; padding: 5px 8px; font: 13px var(--ui); color: var(--fg); background: var(--panel); border: 1px solid var(--faint); border-radius: 8px; }
 .pal-body { display: flex; min-height: 0; flex: 1; }
 .pal-list { overflow: auto; flex: 1; min-width: 0; }
 .pal-prev { flex: 1; overflow: auto; border-left: 1px solid var(--faint); padding: 14px 18px; font-family: var(--font); font-size: 16px; line-height: 1.55; }

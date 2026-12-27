@@ -156,8 +156,13 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
   .phone .finder { display:flex; align-items:center; gap:6px; padding:0 var(--gutter); flex:none; }
   .phone .search { position:relative; flex:1; min-width:0; }
   .phone #select { flex:none; color:var(--accent); font-size:16px; padding:0 6px; }
-  .phone .search .glyph { color:var(--secondary); position:absolute; z-index:1; top:12px; left:15px; }
-  .phone #find { margin:0; width:100%; border-radius:23px; padding:0 15px 0 43px; height:45px; font-size:17px; letter-spacing:-.02em; }
+  .phone #sort { flex:none; display:grid; place-items:center; width:38px; min-height:44px; padding:0; color:var(--secondary); }
+  .phone #sort[hidden], .phone #clear[hidden] { display:none; }
+  .phone #sort.on { color:var(--accent); }
+  .phone #clear { position:absolute; right:0; top:0; display:grid; place-items:center; width:45px; height:45px; padding:0; }
+  .phone #find::-webkit-search-cancel-button { display:none; }
+  .phone .search > .glyph { color:var(--secondary); position:absolute; z-index:1; top:12px; left:15px; }
+  .phone #find { margin:0; width:100%; border-radius:23px; padding:0 44px 0 43px; height:45px; font-size:17px; letter-spacing:-.02em; }
   .phone input::placeholder,.phone textarea::placeholder { color:var(--secondary); opacity:1; }
   .phone #find:focus { box-shadow:var(--depth),0 0 0 2px var(--ref); }
   .phone #folders { padding:12px var(--gutter) 13px; gap:7px; }

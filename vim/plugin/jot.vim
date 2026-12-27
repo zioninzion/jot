@@ -1862,18 +1862,36 @@ endfunction
 
 let s:most_notes = 400
 let s:only_hidden = '\c\(^\|\s\)\zsis:hidden\ze\(\s\|$\)'
-function! s:Notes(words) abort
+" The order of the list, until Vim is closed: s and S in it, or sort:created in a search (src/sort.js)
+let s:sort = {'by': '', 'back': 0}
+let s:sorts = ['', 'created', 'title']
+let s:sort_word = '\c\(^\|\s\)\zs-\?sort:\S*\ze\(\s\|$\)'
+function! s:NextSort(back) abort
+  if a:back
+    let s:sort = {'by': s:sort.by ==# '' ? 'edited' : s:sort.by, 'back': !s:sort.back}
+  else
+    let s:sort = {'by': s:sorts[(max([0, index(s:sorts, s:sort.by)]) + 1) % len(s:sorts)], 'back': 0}
+  endif
+endfunction
+
+function! s:SortName() abort
+  return get({'edited': s:sort.back ? 'edited longest ago' : 'last edited', 'created': s:sort.back ? 'oldest first, by date created' : 'newest first, by date created', 'title': s:sort.back ? 'title, Z to A' : 'title'}, s:sort.by, '')
+endfunction
+
+function! s:Notes(asked) abort
   if !empty(s:pick)
     return
   endif
+  let l:words = trim(substitute(a:asked, s:sort_word, '', 'g'))
+  let l:search = a:asked =~? s:sort_word || s:sort.by ==# '' ? a:asked : trim(a:asked . (s:sort.back ? ' -sort:' : ' sort:') . s:sort.by)
   call s:Autosave(0)
   let l:dir = s:NotesDir()
-  let l:want = split(tolower(substitute(a:words, s:only_hidden, '', '')))
+  let l:want = split(tolower(substitute(l:words, s:only_hidden, '', '')))
   " a verse or a chapter ("eph 4:4", "eph 4") finds the notes that mention it in any form;
   " words find the best notes first (src/rank.js). Without node: the notes with the words, newest first
   let l:found = v:null
   if executable('node')
-    silent! let l:found = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, a:words], 'shellescape(v:val)')) . ' 2>/dev/null'))
+    silent! let l:found = json_decode(system('node ' . join(map([s:root . '/find-notes.mjs', l:dir, l:search], 'shellescape(v:val)')) . ' 2>/dev/null'))
   endif
   let l:ranked = type(l:found) == v:t_dict
   " with thousands of notes only the first are listed; a search goes through all
@@ -1882,18 +1900,24 @@ function! s:Notes(words) abort
     call remove(l:found.notes, s:most_notes, -1)
   endif
   let l:verse = l:ranked && l:found.verse
+  if l:ranked && type(l:found.sort.by) == v:t_string
+    let s:sort = {'by': l:found.sort.by ==# 'best' ? '' : l:found.sort.by, 'back': l:found.sort.back ? 1 : 0}
+  endif
+  let s:sorts = empty(l:want) || l:verse ? ['', 'created', 'title'] : ['', 'edited', 'created', 'title']
   let l:hits = {}
   let l:place = {}
   let l:titles = {}
-  for [l:path, l:at, l:titles[l:path]] in l:ranked ? l:found.notes : []
+  let l:made = {}
+  for [l:path, l:at, l:titles[l:path]; l:rest] in l:ranked ? l:found.notes : []
     let l:place[l:path] = len(l:place)
     let l:hits[l:path] = l:at
+    let l:made[l:path] = get(l:rest, 0, 0)
   endfor
   let l:items = []
   for l:path in l:ranked ? map(copy(l:found.notes), 'v:val[0]') : globpath(escape(l:dir, ',\ '), '**/*.md', 1, 1)
     " a long note: only what the list shows of it
     let l:lines = l:ranked ? readfile(l:path, '', max([201] + l:hits[l:path])) : readfile(l:path)
-    if !l:ranked && (match(l:lines, s:hidden_line) >= 0) != (a:words =~? s:only_hidden)
+    if !l:ranked && (match(l:lines, s:hidden_line) >= 0) != (l:words =~? s:only_hidden)
       continue
     endif
     let l:lines = s:Peek(l:lines)
@@ -1904,26 +1928,27 @@ function! s:Notes(words) abort
       endif
     endif
     let l:folder = fnamemodify(l:path[len(l:dir) + 1:], ':h')
+    let l:when = get(l:made, l:path, 0) ? l:made[l:path] : getftime(l:path)
     call add(l:items, {'on': 0, 'note': 0, 'path': l:path, 'time': getftime(l:path), 'out': [],
-          \ 'label': strftime('%b %e %l:%M %p  ', getftime(l:path)) . (l:folder ==# '.' ? '' : l:folder . '/ '),
+          \ 'label': strftime(get(l:made, l:path, 0) ? '%b %e, %Y  ' : '%b %e %l:%M %p  ', l:when) . (l:folder ==# '.' ? '' : l:folder . '/ '),
           \ 'line': get(get(l:hits, l:path, []), 0, 0),
           \ 'text': [l:ranked ? l:titles[l:path] : s:Title(l:path, l:lines)] + (l:ranked ? map(copy(l:hits[l:path]), '"> " . trim(l:lines[v:val - 1])') : []) + [''] + l:lines[:200]})
   endfor
   if empty(l:items)
-    call s:Warn(a:words ==# '' ? 'no notes in ' . l:dir : a:words ==? 'is:hidden' ? 'no hidden notes' : 'no note has "' . a:words . '"')
-    if a:words !=# ''
+    call s:Warn(l:words ==# '' ? 'no notes in ' . l:dir : l:words ==? 'is:hidden' ? 'no hidden notes' : 'no note has "' . l:words . '"')
+    if l:words !=# ''
       call timer_start(0, {-> s:Notes('')})
     endif
     return
   endif
-  call sort(l:items, l:ranked && !l:verse && !empty(l:want) ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
+  call sort(l:items, l:ranked ? {a, b -> l:place[a.path] - l:place[b.path]} : {a, b -> b.time - a.time})
   let s:origin = [bufnr('%'), line('.'), getline('.')]
-  let l:title = (a:words ==# '' ? '' : a:words ==? 'is:hidden' ? 'Hidden · ' : '"' . a:words . '" · ') . (l:count > s:most_notes ? s:most_notes . ' of ' . l:count . ' · ' : '')
-        \ . '/ find · n new · r rename · m move · h history · d delete · l lock · x hide · H hidden · t trash'
+  let l:title = (l:words ==# '' ? '' : l:words ==? 'is:hidden' ? 'Hidden · ' : '"' . l:words . '" · ') . (l:count > s:most_notes ? s:most_notes . ' of ' . l:count . ' · ' : '')
+        \ . (l:ranked && s:sort.by !=# '' ? s:SortName() . ' · ' : '') . '/ find · s sort · n new · r rename · m move · h history · d delete · l lock · x hide · H hidden · t trash'
   call s:ShowPicker(l:items, 0, l:title, '')
   if !empty(s:pick)
     let s:pick.title = l:title
-    let s:pick.words = a:words
+    let s:pick.words = l:words
     let s:pick.do = 'open'
     call popup_setoptions(s:pick.list, {'filter': function('s:NotesKey'), 'callback': function('s:NotesDone')})
   endif
@@ -4294,7 +4319,7 @@ function! s:ToggleKeys() abort
 endfunction
 
 function! s:NotesKey(id, key) abort
-  if a:key =~# '^[/nrmdhtlxH]$'
+  if a:key =~# '^[/nrmdhtlxHsS]$'
     let s:pick.do = a:key
     call popup_close(a:id, 1)
     return 1
@@ -4349,6 +4374,10 @@ function! s:NotesDo(do, item, words) abort
     return
   elseif a:do ==# 'H'
     call s:Notes(a:words =~? s:only_hidden ? '' : 'is:hidden')
+    return
+  elseif a:do =~# '[sS]'
+    call s:NextSort(a:do ==# 'S')
+    call s:Notes(a:words)
     return
   elseif a:do ==# 'x'
     call s:HideNote(l:path)
@@ -4972,7 +5001,7 @@ let s:help = [
       \ '  gb       show or hide this point''s verses in the preview   gB  all',
       \ '  Q        find a quote: words, or nee / lee / ls + words',
       \ '  gQ       insert the copied quote         gf  quotes to find later',
-      \ '  gl       your notes: find, move, delete…      gr  with this verse',
+      \ '  gl       your notes: find, sort, move, delete…   gr  with this verse',
       \ '  gx       open the link: a note, Apple Notes, a file, the web',
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
       \ '  ]]  [[   to the next, previous point   Ctrl-J  start a new one',

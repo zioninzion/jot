@@ -316,7 +316,7 @@ es.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.opts) { theme = m.opts; refresh(); }
   if (m.title !== undefined) document.title = m.title || 'jot';
-  if (m.lines) { still = 0; draw(m.lines); }
+  if (m.lines) { if (m.insert) rest(); still = 0; draw(m.lines); }
   if (m.study) study = m.study;
   if (m.toc !== undefined) { $('#toc').hidden = !m.toc; document.body.classList.toggle('toc', !!m.toc); refresh(); }
   if (m.lines || m.study) drawStudy();
@@ -369,6 +369,13 @@ async function toggleVerses(line) {
 /* verses: hover or click a reference */
 const pop = $('#pop');
 let want = null, timer;
+/* While you type, the text moves under a mouse that lies still, so nothing opens or closes until the mouse is moved */
+let mouse = [0, 0], resting = null;
+function rest() { clearTimeout(timer); resting ||= mouse; }
+document.addEventListener('mousemove', (e) => {
+  mouse = [e.screenX, e.screenY]; // the page also gets this event when only the text moved
+  if (resting && Math.hypot(mouse[0] - resting[0], mouse[1] - resting[1]) > 3) { resting = null; hover(e); }
+});
 async function showVerses(el) {
   const ref = parseQuery(el.dataset.ref || el.textContent);
   if (!ref) return;
@@ -389,12 +396,14 @@ async function showVerses(el) {
   }
 }
 function hide() { want = null; pop.hidden = true; }
-document.addEventListener('mouseover', (e) => {
+function hover(e) {
+  if (resting) return;
   clearTimeout(timer);
   const el = e.target.closest?.('.cm-ref');
   if (el) { if (el !== want) timer = setTimeout(showVerses, 200, el); }
   else if (want && !e.target.closest?.('#pop')) timer = setTimeout(hide, 250);
-});
+}
+document.addEventListener('mouseover', hover);
 document.addEventListener('click', (e) => { const el = e.target.closest('.cm-ref'); if (el) showVerses(el); else if (!e.target.closest('#pop')) hide(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
 

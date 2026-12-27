@@ -69,7 +69,7 @@ export const lessons = [
       ['Tab · Shift-Tab', 'Demote or promote an empty point. A filled point keeps its text.'],
       [']] · [[', 'Go to the next or previous point in normal mode. Points inside a closed fold are passed over.'],
       ['Ctrl-J', 'Start the next point from a paragraph in normal or insert mode. In a study note it starts a question.'],
-      ['# · **bold** · *italic*', 'Use Markdown headings and emphasis. Use > for a quotation, - for a bullet and three backticks for a code block.'],
+      ['# · **bold** · *italic*', 'Use Markdown headings and emphasis, also for part of a word: overcom*ing*. Use > for a quotation, - for a bullet and three backticks for a code block.'],
       ['" " · \' · --', 'In prose, the preview displays curly quotation marks, apostrophes and em dashes. The source stays as typed.'],
     ],
   },
@@ -128,7 +128,7 @@ export const lessons = [
     ],
     keys: [
       ['gb · gB', 'Toggle one point or the whole outline. Expanded blocks omit footnotes and leave the file unchanged. If any are open, gB closes them.'],
-      ['1:18 · v. 4 · vv. 10-12', 'Short forms inherit the previous book or chapter. Write the full reference to change context.'],
+      ['1:18 · v. 4 · verse 10', 'Short forms inherit the previous book or chapter. Write the full reference to change context.'],
       ['gr', 'From a verse reference, find your other notes that mention it.'],
     ],
   },

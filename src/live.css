@@ -74,7 +74,7 @@ body.live.toc { padding-left: var(--toc); }
 #toc li button { display: flex; gap: 6px; width: 100%; text-align: left; padding: 4px 10px 4px calc(10px + var(--in) * 14px); border-radius: 8px; }
 #toc li i { font-style: normal; color: var(--dim); flex: none; }
 #toc li i:empty { display: none; }
-#toc li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#toc li span { min-width: 0; overflow-wrap: anywhere; }
 #toc .h { font-weight: 600; }
 #toc .cm-ol10 { font-weight: 550; }
 #toc button:hover { background: var(--faint); }

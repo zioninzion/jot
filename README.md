@@ -215,7 +215,7 @@ To insert verses and footnotes, put the cursor on or after a reference and press
 
 To read the verses of a whole point, press `gb` on it: the preview writes them all out under the point, and `gb` again takes them away. `gB` does it for every point. The note itself is not changed.
 
-Short references work too: `1:18`, `v. 4` and `vv. 10-12` belong to the book (and chapter) named last, in the same point or in the points before it. Notes and quotes under a point do not change what the next point refers to. If the wrong book opens, write it out once: `Rom. 3:19`.
+Short references work too: `1:18`, `v. 4`, `vv. 10-12` and `verse 10` (“1 Peter 1 in verse 10”) belong to the book (and chapter) named last, in the same point or in the points before it. Notes and quotes under a point do not change what the next point refers to. If the wrong book opens, write it out once: `Rom. 3:19`.
 
 For Nee and Lee quotes, press `Q` (`Ctrl-Q` while typing) and type a few words. It searches your quote folder first, then the Recovery Version footnotes, each with the best matches first; start with `nee`, `lee` or `ls` (Life-study) to narrow it. In the results, `o` runs the search on ministrybooks.org instead, and `v` does so in the volumes you choose: `cwwl 1958`, `cwwn 38`, `romans`, or part of a title (`npm run volumes` updates the list). Copy a paragraph there and press `gQ`: it asks for the source, inserts the quote and saves it to the folder.
 
@@ -243,7 +243,7 @@ Press `gO` (capital O) to show only the outline in the preview, including nested
 
 **Shortcuts you do not use.** `g?` shows in color the keys you have not used yet, and `:unused` lists them, then the others with how often you used them.
 
-Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.
+Press `gC` for a sidebar with the outline (in the Mac app also **View → Show or Hide Outline**, `Shift-Cmd-O`). Every point is written out in full. It marks the point you are on, and a click on a point goes there in the preview and in Vim. jot remembers whether it is shown.
 
 Collapse with Vim's fold keys, and the preview follows: `za` toggles the point under the cursor, `zM` collapses all, `zR` expands all. `zn` folds only the notes under this point and `zN` all notes, so every point stays in view; the date, speaker and hymns fold under the title. Meanwhile `j` and `k` go from point to point, over blank lines. Press it again to open them.
 

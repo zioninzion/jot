@@ -23,6 +23,22 @@ test('notes and quotes do not change what the next point means; times and people
   assert.deepEqual(refs('see 3:16 and v. 4'), ['']);
 });
 
+test('a verse as it is spoken: "1 Peter 1 in verse 10"', () => {
+  assert.deepEqual(refs('Let me read this. In 1 Peter 1 in verse 10, he says\nverses 11-12, and Verse 13'), ['1 Pet. 1:10', '1 Pet. 1:11-12 | 1 Pet. 1:13']);
+  assert.deepEqual(refs('John chapter 3, verse 16'), ['John 3:16']);
+  // which chapter is not known, or it is a verse of something else
+  assert.deepEqual(refs('In 1 Peter in verse 10\nthis verse 10 times'), ['', '']);
+  assert.deepEqual(refs('Rom. 8:2\nHymn 499, verse 2\nsing verse 3 of the hymn'), ['Rom. 8:2', '', '']);
+});
+
+test('italics in a part of a word', () => {
+  const html = (t) => render([t])[0].html;
+  assert.match(html('overcom*ing* and *over*coming'), /overcom<em>ing<\/em> and <em>over<\/em>coming/);
+  assert.match(html('**bold** an *ital word* here'), /<strong>bold<\/strong> an <em>ital word<\/em> here/);
+  assert.doesNotMatch(html('2*3*4 and a * b * c, x** y'), /<em>/);
+  assert.match(html('[a](https://x.org/a*b*c)'), /href="https:\/\/x.org\/a\*b\*c"/);
+});
+
 test('they are links in the preview and are found', () => {
   assert.match(render(['I. Romans:', 'A. *All* sinned—3:23.'])[1].html, /data-ref="Rom\. 3:23">3:23</);
   assert.deepEqual(findVerse('I. Romans:\nA. All sinned—3:23.', verseQuery('rom 3:23')), [2]);

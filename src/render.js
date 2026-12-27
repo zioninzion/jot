@@ -42,6 +42,8 @@ export function inline(src, ctx) {
       .replace(/(?<=[^\s^])\^(\d{1,2})(?!\d)/g, '<sup>$1</sup>')
       .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, '<strong>$1</strong>')
       .replace(/(?<![\w*])\*(\S(?:[^*]*\S)?)\*(?![\w*])/g, '<em>$1</em>')
+      // part of a word: overcom*ing*. Only letters, so that 2*3*4 stays; not inside a tag
+      .replace(/<[^>]+>|(?<!\*)\*(\p{L}[\p{L}-]*)\*(?!\*)/gu, (all, part) => (part ? `<em>${part}</em>` : all))
       .replace(/(?<!\w)_(\S(?:[^_]*\S)?)_(?!\w)/g, '<em>$1</em>');
     // mark references in text only, never inside a tag's attributes
     let to = false; // the name of a note or a file stays as it is

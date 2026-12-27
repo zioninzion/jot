@@ -97,12 +97,12 @@ export function* findRefs(text) {
   }
 }
 
-/* Short references: "1:18" and "vv. 10-12" belong to the book (and chapter) named last */
+/* Short references: "1:18", "vv. 10-12" and "verse 10" belong to the book (and chapter) named last */
 const names = BOOKS.flatMap((b) => [b[0], ...b.slice(3).filter((n) => /^(?:First|Second|Third) /.test(n))]).sort((a, b) => b.length - a.length).map((n) => esc(n).replace(/ /g, '\\s'));
 // "John 6" and "Psalm 22" name a chapter; a book's name alone counts when it is not also a person's or a common word
 const PEOPLE = /^(?:Joshua|Judges|Ruth|Samuel|Ezra|Nehemiah|Esther|Job|Proverbs|Isaiah|Jeremiah|Lamentations|Ezekiel|Daniel|Hosea|Joel|Amos|Obadiah|Jonah|Micah|Nahum|Habakkuk|Zephaniah|Haggai|Zechariah|Malachi|Matthew|Mark|Luke|John|Acts|Titus|Philemon|James|Jude|Numbers)$/;
 const SHORT_RE = new RegExp(
-  `(?<![\\w:.#])(?:(${names.join('|')}|Psalm)(?:\\s(\\d+)(?![\\d:]))?(?!\\w|:\\d)|(?:chapter|ch\\.)\\s(\\d+)(?![\\d:])(?:\\sof\\s(${names.join('|')}|Psalm)(?!\\w|:\\d))?|vv?\\.\\s?(${V}(?:,\\s?${V})*)|(${CV}(?:;\\s?${CV})*)(?!\\d|:\\d|\\s?[ap]\\.?m\\b))`, 'gi');
+  `(?<![\\w:.#])(?:(${names.join('|')}|Psalm)(?:\\s(\\d+)(?![\\d:]))?(?!\\w|:\\d)|(?:chapter|ch\\.)\\s(\\d+)(?![\\d:])(?:\\sof\\s(${names.join('|')}|Psalm)(?!\\w|:\\d))?|(?:vv?\\.\\s?|verses?\\s)(${V}(?:,\\s?${V})*)|(${CV}(?:;\\s?${CV})*)(?!\\d|:\\d|\\s?[ap]\\.?m\\b))`, 'gi');
 
 // Where SHORT_RE can match: trying all its names at every letter takes most of the time for a long note.
 // (A book in lower case is not a name here, so it needs no try.)
@@ -129,13 +129,15 @@ export function* findAllRefs(text, ctx) {
       const [all, name, chap, chapter, of1, vv, cv] = m, start = from + m.index;
       if (name) {
         const book = alias.get(norm(name)), of = /(?:book|Gospel|Epistle|prophecy) of\s$/i.test(text.slice(0, start));
-        if (book === undefined || !/^[\dA-Z]/.test(name) || (PEOPLE.test(name) && !chap && !of && !/^\s(?:reveals|records)\b/.test(text.slice(start + all.length)))) continue;
+        if (book === undefined || !/^[\dA-Z]/.test(name) || (PEOPLE.test(name) && !chap && !of && !/^\s(?:reveals|records|chapter\s\d+)\b/.test(text.slice(start + all.length)))) continue;
         ctx.chap = chap ? +chap : BOOKS[book][2] === 1 ? 1 : ctx.book === book ? ctx.chap : 0;
         ctx.book = book;
         continue;
       }
       if (of1) { ctx.book = alias.get(norm(of1)); ctx.chap = +chapter; continue; }
       if (ctx.book === undefined) continue;
+      // "verse 2" of a hymn is not in the Bible
+      if (/^verse/i.test(all) && (/\b(?:hymns?|songs?(?! of songs))\b[^.;]*$/i.test(text.slice(0, start)) || /^\sof\s(?:the\s|this\s|that\s)?(?:hymn|song)\b/i.test(text.slice(start + all.length)))) continue;
       const last = BOOKS[ctx.book][2];
       if (chapter) { if (+chapter <= last) ctx.chap = +chapter; continue; }
       if (vv ? !ctx.chap : /(?:\bat|\buntil|\btill|@)\s$/i.test(text.slice(0, start)) || cv.match(/\d+(?=:)/g).some((c) => +c > last || +c < 1)) continue;

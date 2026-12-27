@@ -231,7 +231,8 @@ endfunction
 " Puts what changed on disk into the note as it is here; 0 when both changed the same words
 function! s:MergeIn(theirs) abort
   let l:ours = join(getline(1, '$') + [''], "\n")
-  let l:ask = {'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1}
+  let l:ask = {'base': b:jot_text, 'ours': l:ours, 'theirs': a:theirs, 'line': line('.') - 1,
+        \ 'ideas': expand('%:p') ==# resolve(s:NotesDir()) . '/ideas.md' || expand('%:p') ==# s:NotesDir() . '/ideas.md'}
   if get(b:, 'jot_lock', 0)
     " system() would put the text in a file on its way
     let l:got = get(s:LockDo(extend(l:ask, {'op': 'merge'})), 'value', 0)

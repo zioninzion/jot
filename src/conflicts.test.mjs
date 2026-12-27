@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const NAME = 'Dec Semi/01 God’s plan.md', COPY = NAME.replace('.md', '.sync-conflict-20261225-003129-XQ7LJ73.md');
+let NAME = 'Dec Semi/01 God’s plan.md';
+const copyOf = (name) => name.replace('.md', '.sync-conflict-20261225-003129-XQ7LJ73.md');
+let COPY = copyOf(NAME);
 const BASE = '# Plan\n\nI. One point\nA. need to coem back\n';
 
 /** A Mac's notes folder with a history: [[seconds from the start, text], ...] */
@@ -60,4 +62,36 @@ test('without a version both had, or with the same words changed, both stay', ()
   twoMacs(here, there, [[0, BASE], [300, here]], [[400, there]], (text, left) => { assert.equal(text, here); assert(left); });
   const other = BASE.replace('coem', 'go');
   twoMacs(other, there, [[0, BASE], [300, other]], [[10, BASE], [400, there]], (text, left) => { assert.equal(text, other); assert(left); });
+});
+
+test('ideas written on two Macs all stay, also when they never had a version in common', () => {
+  const [name, copy] = [NAME, COPY];
+  NAME = 'ideas.md'; COPY = copyOf(NAME);
+  try {
+    const here = '# Ideas\n\n## Inbox\n- from here (1)\n- old\n\n## Vibe coding\n- mute\n', there = '# Ideas\n\n## Inbox\n- from there (2)\n- old\n\n## Vibe coding\n\n## Parked\n- later\n';
+    twoMacs(here, there, [[0, here]], [[400, there]], (text, left, dir) => {
+      assert.equal(text, '# Ideas\n\n## Inbox\n- from there (2)\n- from here (1)\n- old\n\n## Vibe coding\n- mute\n\n## Parked\n- later\n');
+      assert.equal(left, false);
+      assert.equal(readdirSync(join(dir, '.trash')).length, 1);
+    });
+    // with a version in common, what one of them deleted stays deleted, however many versions came after it
+    const base = '# Ideas\n\n## Inbox\n- done\n- old\n', many = Array.from({ length: 20 }, (_, i) => [20 + i, base.replace('- done', `- new ${i}\n- done`)]);
+    twoMacs(base.replace('- done\n', ''), base.replace('- done', '- new\n- done'), [[0, base], [300, base.replace('- done\n', '')]], [[10, base], ...many], (text, left) => {
+      assert.equal(text, '# Ideas\n\n## Inbox\n- new\n- old\n');
+      assert.equal(left, false);
+    });
+  } finally { NAME = name; COPY = copy; }
+});
+
+test('an idea from the phone or the Mac app is added, whatever version it was written on', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jot-'));
+  try {
+    writeFileSync(join(dir, 'ideas.md'), '# Ideas\n\n## Inbox\n- here\n');
+    const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+      const { change } = await import(${JSON.stringify(join(ROOT, 'notes.mjs'))});
+      console.log(JSON.stringify(await change({ path: 'ideas.md', base: 'unknown', text: '# Ideas\\n\\n## Inbox\\n- there\\n' }, 'phone')));`], { env: { ...process.env, JOT_NOTES: dir } }));
+    assert.equal(out.text, '# Ideas\n\n## Inbox\n- there\n- here\n');
+    assert.equal(readFileSync(join(dir, 'ideas.md'), 'utf8'), out.text);
+    assert.deepEqual(readdirSync(dir), ['ideas.md']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

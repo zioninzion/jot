@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { merge } from './src/merge.js';
+import { gather, isIdeas, merge } from './src/merge.js';
 import { NOTES, inside, isNote } from './trash.mjs';
 
 export const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -22,7 +22,7 @@ export async function write(p, text) {
 
 /** One edit, on top of the version its editor had (base; null = new note).
  *  If the note changed here too, the changes of both go into it (was: the text of the version the editor had).
- *  When both changed the same words, both are kept: this one goes beside it under a new name, with `who` in it.
+ *  When both changed the same words, both are kept (in ideas.md, every idea of both): this one goes beside it under a new name, with `who` in it.
  *  codec (lock.mjs): opens and closes locked notes; without it their text is taken as it is.
  *  Returns {path, rev}, with {sent, text} when it was merged, or {copy} for that name. */
 export async function change({ path, base, was, text }, who, codec) {
@@ -34,7 +34,8 @@ export async function change({ path, base, was, text }, who, codec) {
   if (now === text) return { path, rev: hash(file), ...is };
   if (now === null || hash(file) === base) return { path, rev: await put(path, text), ...is };
   // the version a locked note's editor had is not known by its text
-  const merged = typeof was === 'string' && (shut || hash(was) === base) ? merge(was, now, text) : null;
+  let merged = typeof was === 'string' && (shut || hash(was) === base) ? merge(was, now, text) : null;
+  if (merged === null && isIdeas(path) && !shut) merged = gather(now, text);
   if (merged !== null) return { path, rev: merged === now ? hash(file) : await put(path, merged), sent: shut ? base : hash(text), text: merged, ...is };
   const d = new Date(), stamp = `${who} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
   for (let i = 1; ; i++) {

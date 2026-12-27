@@ -125,6 +125,31 @@ export function merge(base, ours, theirs) {
   return out.join('\n');
 }
 
+/** Is it the list of ideas: lines that stand on their own, added from anywhere */
+export const isIdeas = (path) => path === 'ideas.md';
+
+/** Two lists of ideas in one, when it is not known what both came from or merge() cannot tell: ours, with every line
+ *  that only theirs has, in its section and after the line it follows there. Nothing is left out, so what only one
+ *  side had taken out comes back */
+export function gather(ours, theirs) {
+  if (ours === theirs || [ours, theirs].some(locked)) return ours;
+  const out = ours.split('\n'), heading = (l) => /^#{1,6}\s/.test(l), find = (l) => out.findIndex((x) => x.trim() === l);
+  while (out.length && !out.at(-1).trim()) out.pop();
+  let head = -1, at = -1; // the section in ours, and the line in it to go on after
+  for (const line of theirs.split('\n')) {
+    const l = line.trim();
+    if (!l) continue;
+    let i = find(l);
+    if (heading(l)) {
+      if (i < 0) { out.push(...(out.length ? [''] : []), line); i = out.length - 1; }
+      head = at = i;
+    } else if (i < 0) out.splice(++at, 0, line);
+    // it may have been moved to another section here
+    else if (i > head && !out.slice(head + 1, i).some(heading)) at = i;
+  }
+  return out.join('\n') + '\n';
+}
+
 /** Where a line of the text (from 0) is in the merged one, or the one it would be nearest to */
 export function follow(text, merged, line) {
   const map = match(text.split('\n'), merged.split('\n'), true) || [];

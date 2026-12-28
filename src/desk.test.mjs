@@ -126,3 +126,20 @@ test('a quote is kept once, as gQ does it, and found', () => desk(async ({ ask, 
 }));
 
 test('a new note is named as jot names it', () => assert.equal(newName(new Date(2026, 11, 5, 9, 3, 7)), '2026-12-05-090307.md'));
+
+test('storage counts notes, history, trash and the rest, and says it shortly', async () => {
+  const { storage } = await import('../storage.mjs'), { size, storageRows } = await import('./storage.js');
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'jot-storage-'));
+  try {
+    for (const d of ['notes/A', 'notes/.git/x', 'notes/.trash', 'copy']) mkdirSync(join(dir, d), { recursive: true });
+    for (const f of ['notes/a.md', 'notes/A/b.md', 'notes/.git/x/c', 'notes/.trash/d.md', 'notes/.typing', 'copy/a.md']) writeFileSync(join(dir, f), 'x'.repeat(5000));
+    const s = await storage(join(dir, 'notes'), join(dir, 'copy'));
+    assert.equal(s.count, 2);
+    for (const k of ['history', 'trash', 'other', 'copy']) assert.ok(s[k] >= 5000, k);
+    assert.equal(s.total, s.notes + s.history + s.trash + s.other);
+    assert.equal((await storage(join(dir, 'notes'), '')).copy, null);
+    assert.equal(storageRows({ ...s, copy: null }).length, 5);
+  } finally { rmSync(dir, { recursive: true }); }
+  assert.deepEqual([0, 999, 8192, 999600, 40886272, 123456789, 2.5e9].map(size), ['0 bytes', '999 bytes', '8 KB', '1 MB', '40.9 MB', '123 MB', '2.5 GB']);
+});

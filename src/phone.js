@@ -1,7 +1,8 @@
 import { icon, iconButton } from './glass.js';
 // jot on the phone. Everything is read from and written to a copy kept on the phone first,
 // then synced with the notes folder through phone.mjs whenever the Mac can be reached.
-import { gestures, pinch, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
+import { size, storageHtml } from './storage.js';
+import { gestures, pickedText, pinch, swipeRows, holdRows, holdPage, lineEnd, followCaret, previewAt, quoteMatches, offlineFootnotes, mobileTour } from './mobile.js';
 import { byPin, hidden, hide, isHiddenLine, keyring, locked, shown, tooShort } from './lock.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { target } from './links.js';
@@ -384,7 +385,8 @@ $('#readingStyle').onclick = $('#look').onclick = () => {
   const names = ['', '@device', ...Object.keys(themes.all)];
   sheet('Reading settings', `<div class="fields">
     ${[['size','Text size',14,30,1],['margin','Margins',4,48,2],['spacing','Line spacing',1.1,2.2,.05]].map(([key,label,min,max,step]) => `<label>${label} <output>${look[key]}</output><input type="range" data-style="${key}" min="${min}" max="${max}" step="${step}" value="${look[key]}"></label>`).join('')}
-    <label><input type="checkbox" data-vibrate ${look.haptics ? 'checked' : ''}> Haptics where supported</label>${names.map((t) => `<div class="pick${t === look.theme ? ' on' : ''}" data-t="${escHtml(t)}">${t === '@device' ? 'Use device appearance' : t ? escHtml(t) : `Same as the Mac <small>${escHtml(themes.now)}</small>`}</div>`).join('')}</div>
+    <label><input type="checkbox" data-vibrate ${look.haptics ? 'checked' : ''}> Haptics where supported</label>${names.map((t) => `<div class="pick${t === look.theme ? ' on' : ''}" data-t="${escHtml(t)}">${t === '@device' ? 'Use device appearance' : t ? escHtml(t) : `Same as the Mac <small>${escHtml(themes.now)}</small>`}</div>`).join('')}
+    <div id="room"></div></div>
     <div class="buttons"><button type="button" class="main" data-close>Done</button></div>`);
   form.oninput = e => {
     const key = e.target.dataset.style;
@@ -401,7 +403,16 @@ $('#readingStyle').onclick = $('#look').onclick = () => {
     form.querySelectorAll('.pick').forEach(p => p.classList.toggle('on', p === t));
     dress(); prefs();
   };
+  showRoom($('#room'));
 };
+/** The room jot takes on the Mac, as it last said, and on this phone */
+async function showRoom(el) {
+  const own = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
+  const draw = (mac, note) => { el.innerHTML = `<h3>Storage</h3><p>On the Mac${note}</p>${mac ? storageHtml(mac) : ''}${own ? `<p>On this phone</p><dl class="storage"><div><dt>Notes, Bible, hymns and the app</dt><dd>${size(own)}</dd></div></dl>` : ''}`; };
+  const was = await tx('kv', 'readonly', (s) => s.get('room')).catch(() => null);
+  draw(was, was ? '' : ': counting…');
+  try { const now = await api('storage'); save('kv', now, 'room'); draw(now, ''); } catch { draw(was, was ? ', when it last answered' : ': shown when the Mac answers'); }
+}
 
 /* two fingers: the text size of the note, with the line between them staying where it is */
 pinch(document, {
@@ -1576,19 +1587,58 @@ function level(n, deeper) {
   if (!s) return say('Cannot move this point any further');
   snapshot(open); setText(open,s.text); drawNote(); buzz();
 }
+function paragraphMenu(n) {
+  const point = doc.children[n - 1]?.classList.contains('pt');
+  menu('Paragraph', [
+    ['Edit here', () => write(lineEnd(textOf(open),n))],
+    point && ['Indent point', () => level(n,true)],
+    point && ['Promote point', () => level(n,false)],
+    ['Highlight words', () => { write(lineEnd(textOf(open),n)); say('Select words, then tap ••• → Highlight'); }],
+    ['Copy paragraph', () => copyText(linesOf(open)[n-1])],
+  ]);
+}
+
+/* text selected in a note that is read: buttons for it take the place of those below the note */
+const copyText = (text) => navigator.clipboard.writeText(text).then(() => { say('Copied'); return true; }, () => { say('Copy unavailable'); return false; });
+let picked = null, unpick; // {text, line} of what is selected
+function selection() {
+  const s = window.getSelection();
+  if (!s?.rangeCount || s.isCollapsed || $('#read').hidden || !$('#sheet').hidden || document.body.classList.contains('held')) return null;
+  const range = s.getRangeAt(0);
+  if (!$('#page').contains(range.commonAncestorContainer)) return null;
+  const text = pickedText(doc, range) || s.toString();
+  return text.trim() ? { text, line: [...doc.children].findIndex((el) => range.intersectsNode(el)) + 1 } : null;
+}
+document.addEventListener('selectionchange', () => {
+  const now = selection();
+  clearTimeout(unpick);
+  if (now) { picked = now; showPicked(); }
+  // a tap on a button may take the selection away just before its click
+  else if (picked) unpick = setTimeout(() => { picked = null; showPicked(); }, 350);
+});
+function showPicked() {
+  document.body.classList.toggle('picked', !!picked);
+  $('#picked').hidden = !picked;
+  $('#paragraph').hidden = $('#whole').hidden = !picked?.line;
+}
+const letGo = () => { clearTimeout(unpick); window.getSelection()?.removeAllRanges(); picked = null; showPicked(); };
+$('#picked').addEventListener('pointerdown', (e) => e.preventDefault());
+$('#copy').onclick = async () => { if (picked && await copyText(picked.text)) letGo(); };
+$('#whole').onclick = () => {
+  const el = doc.children[picked?.line - 1], s = window.getSelection();
+  if (el) { clearTimeout(unpick); s.selectAllChildren(el); }
+};
+$('#paragraph').onclick = () => { const n = picked?.line; letGo(); if (n) paragraphMenu(n); };
+// the phone's own Copy gives the same text
+$('#page').addEventListener('copy', (e) => { const now = selection(); if (now) { e.clipboardData.setData('text/plain', now.text); e.preventDefault(); } });
 gestures(doc, {
+  busy: () => !!picked,
   double: editLine,
+  // anywhere else the phone itself selects the words that are held
   hold(target) {
     const n = lineNumber(target), ref = target.closest('.cm-ref');
-    if (!n || target.closest('.st,.vs')) return false;
-    if (ref) verseMenu(ref.dataset.ref || ref.textContent,n);
-    else menu('Paragraph', [
-      ['Edit here', () => write(lineEnd(textOf(open),n))],
-      target.closest('.pt') && ['Indent point', () => level(n,true)],
-      target.closest('.pt') && ['Promote point', () => level(n,false)],
-      ['Highlight words', () => { write(lineEnd(textOf(open),n)); say('Select words, then tap ••• → Highlight'); }],
-      ['Copy paragraph', () => navigator.clipboard.writeText(linesOf(open)[n-1]).then(() => say('Copied'), () => say('Copy unavailable'))],
-    ]);
+    if (!n || target.closest('.st,.vs') || !ref && !target.closest('.mk')) return false;
+    if (ref) verseMenu(ref.dataset.ref || ref.textContent,n); else paragraphMenu(n);
     buzz(); return true;
   },
   swipe({target,x}, dx) {

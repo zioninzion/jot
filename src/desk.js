@@ -74,6 +74,7 @@ export const abbrev = () => ask('abbrev');
 export const quotes = async (q) => (await ask('quotes', { q })).map((x, i) => ({ id: String(i), text: x.paras.join('\n'), cite: x.cite }));
 export const addQuote = (text, cite) => ask('addQuote', { paras: text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), cite });
 export const ministry = (q) => ask('ministry', { q });
+export const storage = () => ask('storage');
 export const opened = (path) => ask('opened', { path });
 export const typed = (runs) => ask('typed', { runs });
 export const reveal = (path) => ask('reveal', { path });

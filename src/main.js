@@ -23,6 +23,7 @@ import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
 import { bestLine, prepare, rank } from './rank.js';
 import { orders, sorted, sortIn } from './sort.js';
+import { size, storageHtml } from './storage.js';
 import { loadQuotes, searchQuotes, saveQuote, deleteQuote, authorOf, formatQuote, sourceSuggestions, searchMinistryBooks, importQuotes, bookToQuotes } from './quotes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -961,6 +962,12 @@ function settingsPanel() {
   editing.onchange = () => (desk.mac ? switchToVim() : setVim(editing.value === 'vim'));
   const button = (label, fn) => h('button', { type: 'button', onclick: fn }, label);
   const status = h('input', { type: 'checkbox' }); status.checked = S.status; status.onchange = () => { S.status = status.checked; applySettings(); };
+  const room = h('div', {});
+  if (desk.mac) desk.storage().then((s) => { room.innerHTML = storageHtml(s); }, (e) => console.error(e));
+  else Promise.all([all('notes'), navigator.storage?.estimate?.()]).then(([ns, has]) => {
+    const rows = [[`${ns.length.toLocaleString('en-US')} note${ns.length === 1 ? '' : 's'}`, new Blob(ns.map((n) => n.text)).size], ...(has?.usage ? [['All that jot keeps in this browser', has.usage]] : [])];
+    room.innerHTML = `<dl class="storage">${rows.map(([k, n]) => `<div><dt>${k}</dt><dd>${size(n)}</dd></div>`).join('')}</dl>`;
+  }).catch((e) => console.error(e));
   const box = h('div', { class: 'pal form settings' },
     h('div', { class: 'f-title' }, 'Settings', h('button', { class:'finish-settings', onclick: () => closeOverlay() }, 'Done')),
     row('Editing', editing),
@@ -980,6 +987,7 @@ function settingsPanel() {
       h('button', { onclick: () => syncAbbrevFromServer(false).then((ok) => !ok && msg('no server copy — use “Load file…”')) }, 'Reload ~/.abbrev.vim'),
       desk.mac ? null : h('button', { onclick: sourceAbbrevFile }, 'Load file…')),
     h('div', { class: 's-sec' }, desk.mac ? 'Notes are files in the notes folder, with earlier versions; Vim and the phone use the same ones' : 'Notes are kept in this browser: clearing its data deletes them'),
+    room,
     h('div', { class: 's-btns' }, ...(desk.mac ? [button('Show in Finder', () => saveNow().then(() => desk.reveal(cur.saved ? cur.id : '')))] : [
       button('Back up everything', exportAll),
       button('Restore or import…', importAll),

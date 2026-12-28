@@ -6,6 +6,7 @@ import { placeCard, versesHtml } from './verses.js';
 import { align, endSpaces, selected, unalign } from './cursor.js';
 import { parseQuery, fetchVerses } from './bible.js';
 import { hymnUrl } from '../hymn-search.mjs';
+import { storageHtml } from './storage.js';
 
 const $ = (s) => document.querySelector(s);
 const doc = $('#doc');
@@ -460,4 +461,5 @@ document.addEventListener('pointerdown', e => {
 });
 $('#reading').addEventListener('toggle', () => {
   $('#reading summary').textContent = $('#reading').open ? 'Reading settings' : 'Aa';
+  if ($('#reading').open) fetch('/storage').then((r) => r.json()).then((s) => { $('#room').innerHTML = storageHtml(s); }, () => {});
 });

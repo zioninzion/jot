@@ -82,14 +82,20 @@ body.phone { position: fixed; inset: 0; height: auto; overflow: hidden; --size: 
 .phone #folders { flex: none; padding-bottom: 6px; }
 /* two fingers change the text size (pinch in phone.js), never the size of the app */
 :where(html:has(.phone), .phone, .phone *) { touch-action: pan-x pan-y; }
-.phone #list, .phone #doc { touch-action: pan-y; -webkit-touch-callout: none; }
+.phone #list, .phone #doc { touch-action: pan-y; }
+.phone #list, .phone #doc :is(a, .cm-ref, .mk) { -webkit-touch-callout: none; }
 .phone #doc .cm-ref, .phone #doc .mk, .phone .row { user-select: none; -webkit-user-select: none; }
+/* a selection may go over references and markers, though none begins there: holding those opens a menu */
+.phone.picked #doc :is(.cm-ref, .mk) { user-select: text; -webkit-user-select: text; }
+.phone.picked #read > footer:not(#picked), .phone #picked[hidden] { display: none; }
+.phone #sheet #room h3 { margin: 14px 0 4px; font: 600 16px/1.4 var(--ui); }
+.phone #sheet #room p { margin: 8px 0 0; }
 /* a menu is no text to select; and nothing is while the finger that opened it is still down */
 .phone #sheet h2, .phone #sheet .handle, .phone #sheet .actions, .phone.held :not(input, textarea) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .phone #page { min-height: 0; }
 .phone #leaveFocus { position: absolute; z-index: 2; border-radius: 24px; color: var(--accent); box-shadow: 0 2px 12px #0002; }
 .phone #leaveFocus { top: calc(6px + env(safe-area-inset-top)); right: 8px; font-size: 13px; }
-.phone.focus #read > :is(header,footer) { display: none; }
+.phone.focus #read > :is(header,footer:not(#picked)) { display: none; }
 .phone.focus #page { flex: 1; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
 .phone.focus #leaveFocus { opacity: .7; }
 .phone #doc .ln { overflow-wrap: anywhere; }

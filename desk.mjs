@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ABBREV } from './abbrev-path.mjs';
 import { searchLibrary } from './library.mjs';
 import { find } from './note-index.mjs';
+import { storage } from './storage.mjs';
 import { record as sawOpen } from './opened.mjs';
 import { codec, ops as lock, ring } from './lock.mjs';
 import { change, hash, read } from './notes.mjs';
@@ -68,6 +69,7 @@ export const ops = {
   find: async ({ q = '', most = 200 }) => Promise.all((await find(NOTES, q)).found.slice(0, most).map(async ({ path, title, time, created, opened, lines: [at] }) =>
     ({ path, title, updated: time, created, opened, line: at ? shown(await read(path) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
   count: async () => (await files()).length,
+  storage: () => storage(),
   get: ({ path }) => (isNote(path) ? about(path) : null),
   /** null: as it was; {gone}; or the note as it is now */
   look: async ({ path, rev }) => { const n = isNote(path) && await about(path); return !n ? { gone: true } : n.rev === rev ? null : n; },

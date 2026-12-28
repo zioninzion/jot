@@ -3,11 +3,31 @@ import { render, escHtml } from './render.js';
 import { BOOK_ABBR } from './bible.js';
 import { prepare, rank } from './rank.js';
 
-export function gestures(el, { hold, swipe, double }) {
+/** The text of a selection in a note, line by line as it is read: with the markers, without the study notes */
+export function pickedText(doc, range) {
+  const out = [];
+  for (const el of doc.children) {
+    if (el.hidden || !range.intersectsNode(el)) continue;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    if (r.comparePoint(range.startContainer, range.startOffset) === 0) r.setStart(range.startContainer, range.startOffset);
+    if (r.comparePoint(range.endContainer, range.endOffset) === 0) r.setEnd(range.endContainer, range.endOffset);
+    const part = r.cloneContents();
+    for (const mk of part.querySelectorAll('.mk')) if (mk.textContent) mk.append(' ');
+    for (const x of part.querySelectorAll('.st')) x.remove();
+    for (const x of part.querySelectorAll('.vs, .vs > *, br')) x.before('\n');
+    out.push(part.textContent.replace(/\u2060/g, '').replace(/\n{2,}/g, '\n').replace(/^\n|\s+$/g, ''));
+  }
+  return out.join('\n').replace(/^\n+|\n+$/g, '');
+}
+
+/** busy(): text is selected, so a finger that goes down now is about that and nothing else */
+export function gestures(el, { hold, swipe, double, busy }) {
   let start, timer, last, suppress = 0;
   function cancel() { clearTimeout(timer); start = null; }
   el.addEventListener('pointerdown', e => {
     cancel();
+    if (busy?.()) { suppress = Date.now() + 900; last = null; return; }
     if (!e.isPrimary || e.button !== 0 || e.target.closest('a,button,input')) return;
     start = { x: e.clientX, y: e.clientY, target: e.target };
     if (hold) timer = setTimeout(() => {
@@ -23,7 +43,7 @@ export function gestures(el, { hold, swipe, double }) {
   el.addEventListener('pointerup', e => {
     const origin = start;
     cancel();
-    if (!origin || Math.abs(e.clientY - origin.y) > 20) return;
+    if (!origin || busy?.() || Math.abs(e.clientY - origin.y) > 20) return;
     const dx = e.clientX - origin.x;
     if (Math.abs(dx) > 65 && swipe?.(origin, dx)) { suppress = Date.now() + 500; return; }
     if (!double || Math.abs(dx) > 12) return;
@@ -36,7 +56,7 @@ export function gestures(el, { hold, swipe, double }) {
     if (Date.now() < suppress) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   el.addEventListener('contextmenu', e => {
-    if (e.target.closest('.row,.ln') && !window.getSelection().toString()) e.preventDefault();
+    if (e.target.closest('.row,.cm-ref,.mk') && !window.getSelection().toString()) e.preventDefault();
   });
 }
 
@@ -284,7 +304,7 @@ export function mobileTour({ sheet, close, save, step = 0 }) {
     ['Find your way', 'Use the pencil to start a note and the lightbulb to save an idea. Tap Recent to see notes you opened. Swipe a note left to move or delete it, or right to pin it. Hold it for everything else, or hold and drag over several to choose them. Tap Select to choose several. Tap Questions to revisit unanswered study questions.', 'Recent', 'Recent notes are sorted by when you opened them on this phone.'],
     ['Read an outline', 'Tap a marker to fold one point. Tap the list icon to jump to a heading, search the note, show only the outline, expand all verses or enter focus mode.', 'I.  Faith', 'I.  Faith   ⋯ 3 lines'],
     ['Make it comfortable', 'Tap Aa in a note for size, spacing, margins and optional vibration. Your phone remembers where you stopped reading.', 'Aa', 'Text size   •   Margins   •   Line spacing'],
-    ['Edit in place', 'Double-tap the paragraph below. In your note, swipe right on a point to nest it or left to promote it. Swipe right from the edge to go back.', 'A. Hearing', 'Editing   A. Hearing│', 2],
+    ['Edit in place', 'Double-tap the paragraph below. Hold words to select and copy them without editing. In your note, swipe right on a point to nest it or left to promote it. Swipe right from the edge to go back.', 'A. Hearing', 'Editing   A. Hearing│', 2],
     ['Write a point', 'Enter continues an outline. Another Enter clears the marker for notes. Use the toolbar arrows to change levels. Tap the eye for a live preview and the checkmark to finish.', 'Next', 'I. Faith\nII. │'],
     ['Look up a verse', 'Tap a reference to read. Hold to copy, insert, highlight or find related notes. In the editor choose Verse and enter a reference or phrase. Tick several results before inserting.', 'Verse', 'in the beginning   →   Gen. 1:1'],
     ['Choose your tools', 'Tap ••• above the keyboard to insert a quote, speaker, date or hymn. Select words in the editor and use Highlight. Customize which keys stay visible.', '•••', 'Highlight   •   Quote   •   Customize toolbar'],

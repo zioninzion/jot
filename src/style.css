@@ -169,3 +169,11 @@ body.nostatus .cm-rawline { display: none; }
 .pop-foot.buttons { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
 .cm-panel.cm-search { font: 13px var(--ui); padding: 8px 120px 8px 14px; }
 .cm-panel.cm-search input, .cm-panel.cm-search button { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--faint); border-radius: 6px; }
+
+/* the room the notes take, in the settings (storage.js) */
+.storage { margin: 10px 0 4px; font: 14px/1.4 var(--ui, system-ui, sans-serif); }
+.storage div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+.storage dt { color: var(--dim); }
+.storage dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.storage div:first-child :is(dt, dd) { color: var(--fg); font-weight: 600; }
+.settings .storage { margin: 6px 16px 10px; font-size: 13px; }

@@ -3,11 +3,12 @@ import { render, escHtml } from './render.js';
 import { BOOK_ABBR } from './bible.js';
 import { prepare, rank } from './rank.js';
 
-/** The text of a selection in a note, line by line as it is read: with the markers, without the study notes */
+/** The text of a selection in a note, line by line as it is read: with the markers and what is
+ *  folded, without the study notes */
 export function pickedText(doc, range) {
   const out = [];
   for (const el of doc.children) {
-    if (el.hidden || !range.intersectsNode(el)) continue;
+    if (!range.intersectsNode(el)) continue;
     const r = document.createRange();
     r.selectNodeContents(el);
     if (r.comparePoint(range.startContainer, range.startOffset) === 0) r.setStart(range.startContainer, range.startOffset);

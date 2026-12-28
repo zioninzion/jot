@@ -1624,6 +1624,7 @@ function showPicked() {
 const letGo = () => { clearTimeout(unpick); window.getSelection()?.removeAllRanges(); picked = null; showPicked(); };
 $('#picked').addEventListener('pointerdown', (e) => e.preventDefault());
 $('#copy').onclick = async () => { if (picked && await copyText(picked.text)) letGo(); };
+$('#everything').onclick = () => { clearTimeout(unpick); window.getSelection().selectAllChildren(doc); };
 $('#whole').onclick = () => {
   const el = doc.children[picked?.line - 1], s = window.getSelection();
   if (el) { clearTimeout(unpick); s.selectAllChildren(el); }

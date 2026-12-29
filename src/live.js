@@ -6,6 +6,7 @@ import { placeCard, versesHtml } from './verses.js';
 import { align, endSpaces, selected, unalign } from './cursor.js';
 import { parseQuery, fetchVerses } from './bible.js';
 import { hymnUrl } from '../hymn-search.mjs';
+import { showPdfs } from './pdf.js';
 import { storageHtml } from './storage.js';
 
 const $ = (s) => document.querySelector(s);
@@ -46,6 +47,7 @@ function draw(lines) {
   const added = [...frag.children];
   doc.insertBefore(frag, doc.childNodes[a] || null);
   shown = sigs;
+  showPdfs(added);
   // a line that was edited keeps its verses open
   added.forEach((el, i) => { if (open[i]) openVerses(el); });
 }
@@ -75,7 +77,7 @@ function fold(ranges) {
 function textOf(el) {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
   for (let node; (node = walker.nextNode());) {
-    if (node.parentElement.closest('.vs, .st')) break;
+    if (node.parentElement.closest('.vs, .st, .pdf')) break;
     nodes.push(node);
   }
   return { nodes, text: nodes.map((n) => n.data).join('') };
@@ -181,7 +183,7 @@ function drawToc() {
   $('#toc ol').replaceChildren(...entries.map((entry, i) => {
     const { el, line } = entry;
     const li = document.createElement('li'), b = document.createElement('button'), text = el.cloneNode(true);
-    text.querySelectorAll('.vs, .st, sup').forEach((x) => x.remove());
+    text.querySelectorAll('.vs, .st, .pdf, sup').forEach((x) => x.remove());
     const mk = text.querySelector(':scope > .mk');
     mk?.remove();
     b.type = 'button'; b.dataset.line = line; b.className = el.className.replace(/\b(ln|cur|cm-ref)\b/g, '').trim();
@@ -244,7 +246,7 @@ const goTo = ({ line, column: at }, typing) => {
 };
 if (app) document.addEventListener('click', (e) => {
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !e.target.closest('#doc, body, html')) return;
-  if (e.target.closest('a, button, input, summary, .cm-ref, .vs, .st, #reading, #toc, #study, #pop')) { first = null; return; }
+  if (e.target.closest('a, button, input, summary, .cm-ref, .vs, .st, .pdf, #reading, #toc, #study, #pop')) { first = null; return; }
   if (e.detail === 1) {
     first = null;
     if (!getSelection().isCollapsed) return; // text was selected, to copy it
@@ -255,6 +257,8 @@ if (app) document.addEventListener('click', (e) => {
     goTo(first, true);
   }
 });
+// a page of a PDF was made larger: the keys go on to Vim
+doc.addEventListener('click', (e) => { if (e.target.closest('.pdf')) app?.postMessage('focus'); });
 const toLink = (e) => {
   const a = e.target.closest?.('a[data-to]');
   if (!a || e.type === 'keydown' && e.key !== 'Enter') return;
@@ -297,7 +301,7 @@ function follow(line) {
   markToc();
   if (still) return;
   const r = el.getBoundingClientRect(), h = innerHeight;
-  const bottom = el.querySelector('.vs, .st')?.getBoundingClientRect().top ?? r.bottom;
+  const bottom = el.querySelector('.vs, .st, .pdf')?.getBoundingClientRect().top ?? r.bottom;
   if (bottom - r.top > h * 0.6) {
     const row = cursorRow(el, source[line - 1]);
     if (row) {

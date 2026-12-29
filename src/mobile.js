@@ -15,7 +15,7 @@ export function pickedText(doc, range) {
     if (r.comparePoint(range.endContainer, range.endOffset) === 0) r.setEnd(range.endContainer, range.endOffset);
     const part = r.cloneContents();
     for (const mk of part.querySelectorAll('.mk')) if (mk.textContent) mk.append(' ');
-    for (const x of part.querySelectorAll('.st')) x.remove();
+    for (const x of part.querySelectorAll('.st, .pdf')) x.remove();
     for (const x of part.querySelectorAll('.vs, .vs > *, br')) x.before('\n');
     out.push(part.textContent.replace(/\u2060/g, '').replace(/\n{2,}/g, '\n').replace(/^\n|\s+$/g, ''));
   }

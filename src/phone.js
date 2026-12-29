@@ -6,6 +6,7 @@ import { gestures, pickedText, pinch, swipeRows, holdRows, holdPage, lineEnd, fo
 import { byPin, hidden, hide, isHiddenLine, keyring, locked, shown, tooShort } from './lock.js';
 import { page as formatted, plain, webPage } from './formatted.js';
 import { target } from './links.js';
+import { showPdfs } from './pdf.js';
 import { PRIVATE, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
 import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
@@ -967,6 +968,7 @@ function drawNote() {
     frag.append(el);
   }
   doc.replaceChildren(frag);
+  showPdfs(doc.children);
   const study = isStudy(open), o = study ? overlay([], []) : overlay(lines, linesOf(studyOf(open)));
   const any = o.items.length + o.open.length + o.lost.length > 0;
   studyInto(doc, showStudy ? o : {});
@@ -1008,7 +1010,7 @@ $('#page').onclick = (e) => {
     if (note) { const path = [...notes.keys()].find(same); if (path) go(path); else say('That note is not here'); }
     if (file) say('That file is on your Mac: open this link there');
   }
-  if (a) return;
+  if (a || e.target.closest('.pdf')) return;
   if (ln) selectedLine = [...$('#doc').children].indexOf(ln) + 1;
   if (ref) return void verses(ref.dataset.ref || ref.textContent, selectedLine);
   if (st) return ask({ block: +st.dataset.block });
@@ -1565,7 +1567,7 @@ function verseMenu(text, line) {
 function lineNumber(target) { return [...doc.children].indexOf(target.closest('.ln')) + 1; }
 function editLine({target, x, y}) {
   const n = lineNumber(target);
-  if (!n || target.closest('a,.cm-ref,.st,.vs,.mk')) return false;
+  if (!n || target.closest('a,.cm-ref,.st,.vs,.pdf,.mk')) return false;
   const row = doc.children[n-1], src = linesOf(open)[n-1];
   let at = lineEnd(textOf(open), n);
   const pos = document.caretPositionFromPoint?.(x, y), range = document.caretRangeFromPoint?.(x, y);
@@ -1576,7 +1578,7 @@ function editLine({target, x, y}) {
     prefix.selectNodeContents(row); prefix.setEnd(node, offset);
     const visible = prefix.toString().length;
     let length = row.textContent.length;
-    for (const extra of row.querySelectorAll(':scope > .vs,:scope > .st')) length -= extra.textContent.length;
+    for (const extra of row.querySelectorAll(':scope > .vs,:scope > .st,:scope > .pdf')) length -= extra.textContent.length;
     at -= src.length - Math.min(src.length, Math.round(src.length * visible / Math.max(length, 1)));
   }
   window.getSelection()?.removeAllRanges(); write(at);
@@ -1638,13 +1640,13 @@ gestures(doc, {
   // anywhere else the phone itself selects the words that are held
   hold(target) {
     const n = lineNumber(target), ref = target.closest('.cm-ref');
-    if (!n || target.closest('.st,.vs') || !ref && !target.closest('.mk')) return false;
+    if (!n || target.closest('.st,.vs,.pdf') || !ref && !target.closest('.mk')) return false;
     if (ref) verseMenu(ref.dataset.ref || ref.textContent,n); else paragraphMenu(n);
     buzz(); return true;
   },
   swipe({target,x}, dx) {
     if (dx > 0 && (x < 38 || !target.closest('.pt'))) { $('.back').click(); return true; }
-    if (!target.closest('.pt') || target.closest('.st,.vs')) return false;
+    if (!target.closest('.pt') || target.closest('.st,.vs,.pdf')) return false;
     level(lineNumber(target),dx > 0); return true;
   },
 });

@@ -246,6 +246,7 @@ export const lessons = [
       ['s · S', 'Sort the list by date edited, last opened, date created or title. S turns the order round. In a search, type sort:opened, sort:created, sort:edited or sort:title.'],
       ['gr', 'List notes mentioning the reference under your cursor.'],
       ['gx', 'Open the link under the cursor: another note, one in Apple Notes, a document or a web page.'],
+      ['![name](~/file.pdf)', 'With ! before the link, the preview and the phone show the pages of a PDF under the line. Click a page to make it larger.'],
       ['n · r · m', 'Create, rename or move to a folder. Tab completes folder names. A dot means the top folder.'],
       ['h · Enter · u', 'View earlier versions, restore a selected version and undo a restore.'],
       ['Space · d', 'Tick a note and advance. Delete selected notes or the highlighted note after confirmation.'],

@@ -15,8 +15,8 @@ function markRefs(text, ctx) {
   return out + text.slice(at);
 }
 
-// a link to another note, Apple Notes or a file: what shows the page opens it
-const TO = new RegExp(String.raw`\[([^\]]+)\]\((${HERE})\)`, 'gi');
+// a link to another note, Apple Notes or a file: what shows the page opens it. With ! before it, a PDF is shown (pdf.js)
+const TO = new RegExp(String.raw`(!?)\[([^\]]+)\]\((${HERE})\)`, 'gi');
 
 /** ctx: the book and chapter that short references belong to, see refContext */
 export function inline(src, ctx) {
@@ -36,7 +36,7 @@ export function inline(src, ctx) {
     if (i % 2) { previous = "`"; return `<code>${escHtml(part.slice(1, -1))}</code>`; }
     const html = escHtml(part)
       .replace(/\[([^\]]+)\]\(((?:https?:|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
-      .replace(TO, (_, name, to) => `<a data-to="${to}"${/^applenotes:/i.test(to) ? ` href="${to}"` : ''} role="link" tabindex="0">${name}</a>`)
+      .replace(TO, (_, mark, name, to) => { const pdf = mark && /^~.*\.pdf$/i.test(to); return `${pdf ? '' : mark}<a data-to="${to}"${pdf ? ' data-pdf' : ''}${/^applenotes:/i.test(to) ? ` href="${to}"` : ''} role="link" tabindex="0">${name}</a>`; })
       // marks for a note on that word: ¹, or ^1 as typed by hand
       .replace(/(?<=\S)[⁰¹²³⁴-⁹]+/g, (s) => `<sup>${s.normalize('NFKC')}</sup>`)
       .replace(/(?<=[^\s^])\^(\d{1,2})(?!\d)/g, '<sup>$1</sup>')

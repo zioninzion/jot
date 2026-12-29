@@ -43,6 +43,9 @@ html:has(body.live), body.live { height: auto; overflow: visible; }
 .vs b { margin-right: 4px; font: 600 .78em var(--ui); color: var(--ref); }
 .ln[data-fold] .vs { display: none; }
 
+/* PDFs: style.css */
+.ln[data-fold] .pdf, .outline-only .pdf { display: none; }
+
 /* study sessions */
 .st { margin: 2px 0 4px calc(var(--shift) * 1.9rem); padding-left: .8rem; border-left: 2px solid var(--study); font-size: calc(var(--size) * .93); font-weight: 400; font-style: normal; color: var(--study-fg); }
 .st.end { margin-top: 1em; }

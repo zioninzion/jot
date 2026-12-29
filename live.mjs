@@ -12,6 +12,7 @@ import { findHymns, hymnOnLine, hymnText, hymnUrl } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
 import { findVolumes, readFind, searchFields } from './volumes.mjs';
 import { follow } from './links.mjs';
+import { pdfAnswer } from './pdf-view.mjs';
 import { storage } from './storage.mjs';
 import { escHtml } from './src/render.js';
 
@@ -48,6 +49,10 @@ const server = createServer(async (req, res) => {
     const r = title && !(h && hymnUrl(h)) ? { error: 'jot does not know this hymn' } : await follow(title ? hymnUrl(h) : to);
     if (r.error) console.log(JSON.stringify({ error: r.error })); else if (r.note) console.log(JSON.stringify({ edit: r.note }));
     res.writeHead(204); return res.end();
+  }
+  if (path === '/pdf') { // one that the note shows
+    const { code, type, body, cache } = await pdfAnswer(req);
+    res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' }); return res.end(body);
   }
   if (path === '/storage') { res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(await storage())); }
   if (path === '/hymn') { // the link on a Hymn: line

@@ -5,6 +5,7 @@
 import { homedir } from 'node:os';
 import { library } from './library.mjs';
 import { pdf } from './share.mjs';
+import { pdfAnswer } from './pdf-view.mjs';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -275,6 +276,10 @@ const server = createServer(async (req, res) => {
       return answer(200, await zip(JSON.stringify(await oneAtATime(() => sync(body)))), 'application/json', { 'Content-Encoding': 'gzip' });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return answer(405, 'no');
+    if (path === '/pdf') { // one that the note shows
+      const { code, type, body, cache } = await pdfAnswer(req);
+      return answer(code, body, type, { 'Cache-Control': cache });
+    }
     if (path === '/sw.js') return answer(200, await worker(), TYPES['.js']);
     const name = path === '/' ? 'phone.html' : path.slice(1);
     if (!/^(phone\.html|phone-theme\.js|phone\.webmanifest|phone-icon\.png|rcv\.txt|hymns\.json|notes\/\d+\.json|assets\/[\w-]+\.(js|css))$/.test(name)) return answer(404, 'not found');

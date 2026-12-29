@@ -20,6 +20,7 @@ import { hidden, locked, shown } from './src/lock.js';
 import { record } from './typing.mjs';
 import { titleOf } from './src/edit.js';
 import { follow } from './links.mjs';
+import { pdfInfo, pdfPage } from './pdf-view.mjs';
 import { escHtml } from './src/render.js';
 import { NOTES, inside, isNote, purge, put as toTrash } from './trash.mjs';
 import { searchFields } from './volumes.mjs';
@@ -97,6 +98,9 @@ export const ops = {
     run('/usr/bin/open', [file]);
   },
   link: async ({ to }) => { const { error, path } = await follow(to); if (error) throw new Error(error); return { path }; },
+  /* a PDF that the note shows */
+  pdf: ({ to }) => pdfInfo(to),
+  pdfPage: async ({ to, n, w }) => (await pdfPage(to, n, w)).toString('base64'),
   typed: ({ runs }) => record(runs, 'click'),
   reveal: async ({ path }) => { run('/usr/bin/open', path && await read(path) !== null ? ['-R', join(NOTES, path)] : [NOTES]); },
 };

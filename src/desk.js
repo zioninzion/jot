@@ -87,3 +87,5 @@ export const free = (path) => ask('free', { path });
 export const erase = (path) => ask('erase', { path });
 export const hide = (path, on) => ask('hide', { path, on });
 export const link = (to) => ask('link', { to });
+/** As `served` in pdf.js */
+export const pdf = { info: (to) => ask('pdf', { to }), page: async (to, n, w) => 'data:image/jpeg;base64,' + await ask('pdfPage', { to, n, w }) };

@@ -175,6 +175,8 @@ In insert mode, `Enter` after a point starts the next one (`A.` → `B.`), and `
 
 **Links.** Besides web links, a note can link to another note, `[Week 1](Classes/Week%201.md)` (its path from the top of the notes folder), to one in Apple Notes, `[Packing](applenotes:note/ID)`, and to a document on the Mac, `[Outline](~/Documents/outline.pdf)`. Write a space as `%20`. `gx` opens the link under the cursor, or the next in the line; so does a click in the preview, and Cmd-click where you type without Vim. Documents open only from the folder that `originals` in `local.json` names. On the phone, links to notes and to Apple Notes open; documents are only on the Mac.
 
+**PDFs in a note.** With `!` before the link, `![Outline](~/Documents/outline.pdf)`, the pages show under the line: in the preview, on the phone, and where you type without Vim in the Mac app. Scroll in the box to go on, and click a page to make it larger, again to make it smaller; the name opens the PDF on the Mac. It is the same rule as for links: only PDFs in the `originals` folder, and a space is `%20`. The file stays where it is, so the phone needs the Mac to be reachable, and what is shared or printed has only the name. The web app has no files and shows the line as it is.
+
 `gl` shows the same list inside Vim: `Enter` opens, `/` finds, `s` sorts, `n` starts a new note, `r` renames, `m` moves to a folder inside the notes folder, `h` shows earlier versions and brings one back, `d` deletes it, after asking (see Trash below), `t` shows the trash. `gr` lists the notes that mention the verse at the cursor.
 
 `gy` shares the note: `c` copies it formatted, `h` saves a web page (an HTML file) in Downloads, `p` a PDF (see Printing below). `:keys` turns the line of keys at the bottom off or on.
@@ -324,6 +326,7 @@ hymns.mjs       hymn numbers and titles, and their search
 volumes.mjs     ministrybooks.org volumes and its search form
 note-index.mjs  what was read from each note, kept in ~/Library/Caches/jot so that a search is quick
 links.mjs       opens what a link in a note leads to
+pdf-view.mjs    the pages of a PDF that a note shows, as pictures (src/pdf.js: the box they are in)
 lock.mjs        locked notes: the key while they are open, and erasing old versions (src/lock.js: the format)
 find-notes.mjs  notes that mention a verse or have the words (note-search.mjs: what is searched in one)
 src/rank.js     the order of what every search finds

@@ -37,6 +37,20 @@ async function openWeb(url, open, find) {
   await open([url]);
 }
 
+/** {at: the real path of a document that may be opened} or {error}. file: from the home folder */
+async function document(file) {
+  const dir = local('originals', 'JOT_ORIGINALS');
+  if (!dir) return { error: 'set "originals" in local.json to the folder whose files links may open' };
+  const at = await within(dir, join(homedir(), file));
+  if (!at) return { error: await stat(join(homedir(), file)).catch(() => null) ? `only files in ${dir} are opened` : `not on this Mac: ~/${file}` };
+  return DOCUMENT.test(at) ? { at } : { error: 'only documents, pictures and recordings are opened' };
+}
+/** The same for a PDF that a note shows */
+export async function pdfAt(to) {
+  const { file } = target(to), r = file ? await document(file) : {};
+  return r.error || /\.pdf$/i.test(r.at || '') ? r : { error: 'only a PDF on this Mac can be shown' };
+}
+
 export async function follow(to, open = start, find = webApp) {
   const { web, apple, file, note } = target(to);
   try {
@@ -44,11 +58,8 @@ export async function follow(to, open = start, find = webApp) {
     if (web) { await openWeb(web, open, find); return {}; }
     if (apple) { await open([apple]); return {}; }
     if (!file) return { error: 'jot does not know this kind of link' };
-    const dir = local('originals', 'JOT_ORIGINALS');
-    if (!dir) return { error: 'set "originals" in local.json to the folder whose files links may open' };
-    const at = await within(dir, join(homedir(), file));
-    if (!at) return { error: await stat(join(homedir(), file)).catch(() => null) ? `only files in ${dir} are opened` : `not on this Mac: ~/${file}` };
-    if (!DOCUMENT.test(at)) return { error: 'only documents, pictures and recordings are opened' };
+    const { at, error } = await document(file);
+    if (error) return { error };
     await open([at]);
     return {};
   } catch (e) { return { error: e.message }; }

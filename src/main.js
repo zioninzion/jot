@@ -1,6 +1,6 @@
 import { icon } from './glass.js';
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, Transaction } from '@codemirror/state';
-import { EditorView, ViewPlugin, Decoration, drawSelection, keymap, hoverTooltip } from '@codemirror/view';
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { EditorView, ViewPlugin, Decoration, WidgetType, drawSelection, keymap, hoverTooltip } from '@codemirror/view';
 import { history, historyField, redo, selectAll, undo, defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { codeFolding, foldKeymap, indentUnit, foldedRanges, foldEffect, foldCode, unfoldCode, toggleFold, unfoldAll } from '@codemirror/language';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
@@ -14,6 +14,7 @@ import { abbrevExtension, byKey, rawPanel, loadAbbrevText, runVimLines, abbrevs 
 import { showState } from './vimstate.js';
 import { change, plain, plainKeys, putBelow } from './plain.js';
 import * as desk from './desk.js';
+import { embeds, pdfBox } from './pdf.js';
 import { linkAt, target } from './links.js';
 import { counter } from './typing.js';
 import { hidden as isHidden } from './lock.js';
@@ -112,6 +113,38 @@ const decoPlugin = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations }
 );
 
+/* ![name](~/file.pdf): its pages under the line, in the Mac app. A browser has no files */
+class PdfWidget extends WidgetType {
+  constructor(to) { super(); this.to = to; }
+  eq(other) { return other.to === this.to; }
+  toDOM(v) {
+    const dom = h('div', { class: 'pdfline' }, pdfBox(this.to, desk.pdf));
+    new ResizeObserver(() => v.requestMeasure()).observe(dom);
+    return dom;
+  }
+  get estimatedHeight() { return 500; }
+  ignoreEvent() { return true; }
+}
+function pdfsIn(state) {
+  const out = [];
+  let n = 0;
+  for (const text of state.doc.iterLines()) {
+    n++;
+    const all = embeds(text);
+    if (!all.length) continue;
+    const { from, to } = state.doc.line(n);
+    let folded = false;
+    foldedRanges(state).between(from, to, (a, b) => { if (a < from && b >= to) folded = true; });
+    if (!folded) for (const link of all) out.push(Decoration.widget({ widget: new PdfWidget(link), block: true, side: 1 }).range(to));
+  }
+  return Decoration.set(out);
+}
+const pdfField = StateField.define({
+  create: pdfsIn,
+  update: (now, tr) => (tr.docChanged || tr.effects.length ? pdfsIn(tr.state) : now),
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const verseHover = hoverTooltip(
   (view, pos) => {
     const line = view.state.doc.lineAt(pos);
@@ -202,6 +235,7 @@ const extensions = () => [
     placeholderDOM: (view, onclick, n) => { const e = h('span', { class: 'cm-foldph', title: S.vim ? 'unfold (zo)' : 'show' }, ` ⋯ ${n} line${n === 1 ? '' : 's'}`); e.onclick = onclick; return e; },
   }),
   outlineFold,
+  ...(desk.mac ? [pdfField] : []),
   decoPlugin,
   verseHover,
   keymap.of([...historyKeymap, ...defaultKeymap]),

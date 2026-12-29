@@ -177,3 +177,11 @@ body.nostatus .cm-rawline { display: none; }
 .storage dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .storage div:first-child :is(dt, dd) { color: var(--fg); font-weight: 600; }
 .settings .storage { margin: 6px 16px 10px; font-size: 13px; }
+/* a PDF that the note shows (pdf.js) */
+.pdf { position: relative; box-sizing: border-box; max-height: 78vh; overflow: auto; margin: 6px 0 12px; padding: 8px; border: 1px solid var(--faint); border-radius: 8px; background: var(--panel); font: 13px/1.5 var(--ui); color: var(--dim); text-indent: 0; }
+.pdf > div { display: grid; gap: 8px; }
+.pdf > .large { width: 200%; }
+.pdf > div > button { display: block; width: 100%; padding: 0; border: 0; border-radius: 2px; background: #fff; color: #666; font: inherit; cursor: zoom-in; overflow: hidden; }
+.pdf > .large > button { cursor: zoom-out; }
+.pdf img { display: block; width: 100%; height: 100%; }
+.pdfline { padding-block: 1px; }

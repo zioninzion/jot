@@ -1,6 +1,6 @@
 // Only in the test build (bin/app test DIR): does what DIR/steps says, one step per line, in
 // a window that stays in the background: keys TEXT | type TEXT | wait SECONDS | shot NAME |
-// js CODE | pjs CODE | click-preview | size W H | args WORDS | close | quit
+// js CODE | pjs CODE | drop FILE | click-preview | size W H | args WORDS | close | quit
 import Cocoa
 import WebKit
 
@@ -29,6 +29,7 @@ enum Test {
               try? await Task.sleep(nanoseconds: 60_000_000)
             }
             continue
+          case "drop": p.view.onFiles?([rest], NSPoint(x: 300, y: 250)); continue
           case "switch": p.switchEditor(nil); continue
           case "close": p.window!.performClose(nil); continue
           case "quit": NSApp.terminate(nil); continue
@@ -69,6 +70,7 @@ enum Test {
           try! NSBitmapImageRep(data: both.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/\(rest).png"))
           log("shot \(rest) title=\(w.window!.title)")
         case "drag": w.mouseDown = { true }; defer { w.mouseDown = { false } }; w.split.setPosition(w.split.bounds.height - Double(rest)!, ofDividerAt: 0)
+        case "drop": w.preview.onFiles?([rest], NSPoint(x: 300, y: 250))
         case "toggle": w.togglePreview(nil)
         case "switch": w.switchEditor(nil)
         case "close": w.window!.performClose(nil)

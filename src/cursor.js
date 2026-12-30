@@ -1,6 +1,6 @@
 // Where a character of a note's source line stands in the rendered line, so the preview can show
 // Vim's cursor and selection. The markup in the source (** == # [](…)) has no place of its own there.
-const HIDDEN = [/^\s*#{1,6}\s+/, /^\s*[<>]\s?/, /^\s*note\s*(?=\d)/i, /(?<=^\s*note\s*\d+)\s*:\s*/i, /^\s*find:\s*/i, /\]\((?:https?:|mailto:)[^\s)]+\)/g, /!(?=\[[^\]]+\]\(~\/[^\s)]+\.pdf\))/gi];
+const HIDDEN = [/^\s*#{1,6}\s+/, /^\s*[<>]\s?/, /^\s*note\s*(?=\d)/i, /(?<=^\s*note\s*\d+)\s*:\s*/i, /^\s*find:\s*/i, /\]\((?:https?:|mailto:)[^\s)]+\)/g, /!(?=\[[^\]]+\]\(~\/[^\s)]+\.\w+\))/gi];
 const SAME = [`"“”`, `'‘’`, '-—•', '*•', '+•'];
 const same = (a, b) => a === b || SAME.some((s) => s[0] === a && s.includes(b)) || a.normalize('NFKC') === b;
 

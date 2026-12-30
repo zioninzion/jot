@@ -8,10 +8,10 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { local } from './local.mjs';
-import { target } from './src/links.js';
+import { SHOWN, target } from './src/links.js';
 
 const NOTES = (process.env.JOT_NOTES || join(homedir(), 'jot-notes')).replace(/\/+$/, '');
-const DOCUMENT = /\.(pages|numbers|key|pdf|docx?|hwp|txt|rtf|jpe?g|png|heic|gif|tiff?|m4a|mp3|wav|aiff?|mov|mp4)$/i;
+const DOCUMENT = /\.(pages|numbers|key|pdf|docx?|hwp|txt|rtf|jpe?g|png|hei[cf]|gif|webp|tiff?|m4a|mp3|wav|aiff?|mov|mp4)$/i;
 const start = (args) => new Promise((ok, no) => spawn('/usr/bin/open', args, { stdio: 'ignore' }).on('error', no).on('exit', (code) => (code ? no(new Error('macOS could not open that')) : ok())));
 
 /** The real path of something that is inside a folder, or null */
@@ -45,10 +45,10 @@ async function document(file) {
   if (!at) return { error: await stat(join(homedir(), file)).catch(() => null) ? `only files in ${dir} are opened` : `not on this Mac: ~/${file}` };
   return DOCUMENT.test(at) ? { at } : { error: 'only documents, pictures and recordings are opened' };
 }
-/** The same for a PDF that a note shows */
-export async function pdfAt(to) {
+/** The same for a PDF or a picture that a note shows */
+export async function shownAt(to) {
   const { file } = target(to), r = file ? await document(file) : {};
-  return r.error || /\.pdf$/i.test(r.at || '') ? r : { error: 'only a PDF on this Mac can be shown' };
+  return r.error || SHOWN.test(r.at || '') ? r : { error: 'only a PDF or a picture on this Mac can be shown' };
 }
 
 export async function follow(to, open = start, find = webApp) {

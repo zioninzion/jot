@@ -272,6 +272,8 @@ setWeb(async (ref) => {
   if (r.error) throw new Error(r.error);
   return r;
 });
+/** The line of the note at a place in the window, for a file that is dropped there (app/jot.swift); 0: none */
+window.lineAt = (x, y) => [...doc.children].indexOf(document.elementFromPoint(x, y)?.closest('.ln')) + 1;
 const tell = (path) => fetch(path, { method: 'POST', headers: { 'x-jot': '1' } }).catch(() => {});
 window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
 $('#toc').addEventListener('click', (e) => {

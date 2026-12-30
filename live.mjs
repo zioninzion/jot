@@ -12,6 +12,7 @@ import { searchLibrary } from './library.mjs';
 import { findHymns, hymnOnLine, hymnText, hymnUrl } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
 import { findVolumes, readFind, searchFields } from './volumes.mjs';
+import { add, files } from './embed.mjs';
 import { follow } from './links.mjs';
 import { pdfAnswer } from './pdf-view.mjs';
 import { storage } from './storage.mjs';
@@ -51,7 +52,17 @@ const server = createServer(async (req, res) => {
     if (r.error) console.log(JSON.stringify({ error: r.error })); else if (r.note) console.log(JSON.stringify({ edit: r.note }));
     res.writeHead(204); return res.end();
   }
-  if (path === '/pdf') { // one that the note shows
+  if (path === '/embed') { // files dropped on the Mac app: lines for Vim, below the one they were dropped on
+    if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
+    let body = '';
+    for await (const c of req.setEncoding('utf8')) if ((body += c).length > 1e5) { res.writeHead(413); return res.end(); }
+    try {
+      const { files: dropped, line } = JSON.parse(body), { lines, copied } = await add(dropped);
+      console.log(JSON.stringify({ embed: lines, at: Number.isInteger(line) ? line : 0, copied }));
+    } catch (e) { console.log(JSON.stringify({ error: e.message })); }
+    res.writeHead(204); return res.end();
+  }
+  if (path === '/pdf') { // a PDF or a picture that the note shows
     const { code, type, body, cache } = await pdfAnswer(req);
     res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' }); return res.end(body);
   }
@@ -153,6 +164,10 @@ createInterface({ input: process.stdin }).on('line', (l) => {
   if (msg.html) {
     const { lines, title, name } = msg.html;
     html([{ lines, title }], name).catch((e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
+    return;
+  }
+  if (msg.files !== undefined) { // gP
+    files(msg.files).then((list) => ({ files: list.map((f) => ({ ...f, time: Math.floor(f.time / 1000) })) }), (e) => ({ error: e.message })).then((r) => console.log(JSON.stringify(r)));
     return;
   }
   if (msg.volumes !== undefined) {

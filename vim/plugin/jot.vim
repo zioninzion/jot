@@ -96,6 +96,10 @@ function! s:OnUrl(ch, url) abort
       call job_start(['open', l:res.open])
     elseif has_key(l:res, 'quotes')
       call s:OpenQuotes(l:res)
+    elseif has_key(l:res, 'files')
+      call s:OpenFiles(l:res.files)
+    elseif has_key(l:res, 'embed')
+      call s:Dropped(l:res)
     elseif has_key(l:res, 'volumes')
       call s:OpenVolumes(l:res.volumes)
     elseif has_key(l:res, 'said')
@@ -709,6 +713,7 @@ function! s:SetupFolds() abort
   nnoremap <buffer> <silent> gr <Cmd>call <SID>NotesHere()<CR>
   nnoremap <buffer> <silent> gl <Cmd>call <SID>Notes('')<CR>
   nnoremap <buffer> <silent> gx <Cmd>call <SID>Follow()<CR>
+  nnoremap <buffer> <silent> gP <Cmd>call <SID>Embed('')<CR>
   nnoremap <buffer> <silent> gf <Cmd>call <SID>Finds()<CR>
   nnoremap <buffer> <silent> gn <Cmd>call <SID>Note()<CR>
   inoremap <buffer> <silent> <C-F> <C-]><Cmd>call <SID>Note()<CR>
@@ -1458,7 +1463,10 @@ function! s:PickDone(id, result) abort
   if empty(filter(copy(l:pick.items), 'v:val.note && v:val.on')) && l:pick.items[l:pick.at].note
     let l:pick.items[l:pick.at].on = 1
   endif
-  if has_key(l:pick.items[0], 'point')
+  if has_key(l:pick.items[0], 'file')
+    call s:PutFiles(map(filter(l:pick.items, 'v:val.on'), 'v:val.file'), line('.'))
+    return
+  elseif has_key(l:pick.items[0], 'point')
     call s:Link(map(filter(l:pick.items, 'v:val.on'), 'v:val.point'))
     return
   elseif has_key(l:pick.items[0], 'volume')
@@ -4221,7 +4229,7 @@ let s:shortcuts = [
       \ ['gO', 'only the outline in the preview'], ['gC', 'outline beside the preview'], ['gp', 'go to a point: gpII.B.3'],
       \ ['gz', 'text size and margins of the preview'], ['gV', 'this verse in bvim'], ['gw', 'abbreviation for this word'],
       \ [']]', 'next point'], ['[[', 'previous point'], ['zn', 'fold this point''s notes'], ['zN', 'fold all notes'], ['zM', 'fold all'], ['zR', 'open all'],
-      \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'], ['gx', 'open the link'],
+      \ ['Q', 'find a quote'], ['gQ', 'insert the copied quote'], ['gf', 'quotes to find later'], ['gl', 'your notes'], ['gr', 'notes with this verse'], ['gx', 'open the link'], ['gP', 'insert a PDF or a picture'],
       \ ['gy', 'share'], ['g?', 'the keys'],
       \ ['Enter', 'next point, while typing'], ['Tab', 'point down a level, while typing'], ['Shift-Tab', 'point up a level, while typing'],
       \ ['Ctrl-J', 'start a new point'], ['Ctrl-D', 'paragraph at the left margin, while typing'], ['Ctrl-L', 'verses'],
@@ -5022,6 +5030,7 @@ let s:help = [
       \ '  gQ       insert the copied quote         gf  quotes to find later',
       \ '  gl       your notes: find, sort, move, delete…   gr  with this verse',
       \ '  gx       open the link: a note, Apple Notes, a file, the web',
+      \ '  gP       insert a PDF or a picture, shown in the preview and on the phone',
       \ '  Ctrl-D   toggle the current note paragraph at the left margin while typing',
       \ '  ]]  [[   to the next, previous point   Ctrl-J  start a new one',
       \ '  gp       to a point by its number: gpII.B.3',
@@ -5354,6 +5363,74 @@ function! s:Follow() abort
   endif
 endfunction
 
+" gP: a PDF or a picture from the originals folder (embed.mjs), shown under its line in the preview
+function! s:Embed(words) abort
+  if !s:Running()
+    call s:Warn('run :JotPreview first')
+    return
+  endif
+  let s:origin = [bufnr('%'), line('.'), getline('.')]
+  call s:Send({'files': a:words})
+endfunction
+
+function! s:OpenFiles(files) abort
+  if empty(a:files)
+    call s:Warn('no PDF or picture like that')
+    return
+  endif
+  let l:items = map(copy(a:files), '{"on": 0, "note": 1, "ref": "", "mark": "", "label": "", "out": [1], "file": v:val.line,
+        \ "text": [v:val.name, v:val.folder, strftime("%Y-%m-%d", v:val.time)]}')
+  let l:n = len(l:items)
+  call s:ShowPicker(l:items, 0, l:n . (l:n == 200 ? '+' : '') . ' files · / search · Space pick several · Enter insert · Esc cancel', '')
+  if !empty(s:pick)
+    call popup_setoptions(s:pick.list, {'filter': function('s:FilesKey')})
+  endif
+endfunction
+
+function! s:FilesKey(id, key) abort
+  if a:key ==# '/'
+    call popup_close(a:id, 0)
+    call timer_start(0, {-> s:Embed(input('Words from the name or the folder (none: all): '))})
+    return 1
+  endif
+  return s:PickKey(a:id, a:key)
+endfunction
+
+" Below a line; an empty one gives way
+function! s:PutFiles(lines, at) abort
+  if !&modifiable || empty(a:lines)
+    return
+  endif
+  let l:at = foldclosedend(a:at) > 0 ? foldclosedend(a:at) : a:at
+  let l:here = line('.') == a:at
+  if getline(l:at) =~# '^\s*$'
+    call setline(l:at, a:lines[0])
+    call append(l:at, a:lines[1:])
+    let l:at -= 1
+  else
+    call append(l:at, a:lines)
+  endif
+  if l:here
+    call cursor(l:at + len(a:lines), 1)
+    call cursor(0, col('$'))
+  endif
+  call s:Queue()
+  call s:Autosave(0)
+endfunction
+
+" Files dropped on the Mac app, on a line of the preview or on Vim. The preview shows the message note, not its study note
+function! s:Dropped(res) abort
+  if !s:Wanted() || !empty(s:pick) || getcmdwintype() !=# ''
+    call s:Warn('close the list first, then drop the file again')
+    return
+  endif
+  call s:PutFiles(a:res.embed, a:res.at > 0 && a:res.at <= line('$') && !s:IsStudy() ? a:res.at : line('.'))
+  if a:res.copied !=# ''
+    redraw
+    echo 'jot: copied to ' . a:res.copied
+  endif
+endfunction
+
 function! s:EditNote(path) abort
   if mode() =~# '^[iR]'
     stopinsert
@@ -5490,6 +5567,7 @@ endfunction
 
 command! -nargs=* -complete=customlist,JotSpeakers Speaker call s:Speaker(<q-args>)
 command! -nargs=* Hymn call s:Hymn(<q-args>)
+command! -nargs=* Embed call s:Embed(<q-args>)
 command! Outline call s:ToggleSidebar()
 command! -nargs=* Reading call s:Reading(<q-args>)
 command! -nargs=* Quote call s:Quote(<q-args>)

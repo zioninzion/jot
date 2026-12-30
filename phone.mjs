@@ -278,7 +278,7 @@ const server = createServer(async (req, res) => {
       return answer(200, await zip(JSON.stringify(await oneAtATime(() => sync(body)))), 'application/json', { 'Content-Encoding': 'gzip' });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return answer(405, 'no');
-    if (path === '/pdf') { // one that the note shows
+    if (path === '/pdf') { // a PDF or a picture that the note shows
       const { code, type, body, cache } = await pdfAnswer(req);
       return answer(code, body, type, { 'Cache-Control': cache });
     }

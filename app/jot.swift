@@ -131,10 +131,32 @@ typealias WindowKind = TestWindow
 typealias WindowKind = NSWindow
 #endif
 
+/// A page on which PDFs and pictures from the Finder can be dropped (embed.mjs)
+final class DropView: WKWebView {
+  /// The paths, and the place in the page
+  var onFiles: (([String], NSPoint) -> Void)?
+  private func files(_ s: NSDraggingInfo) -> [String] {
+    let all = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    return onFiles == nil ? [] : all.map(\.path)
+  }
+  override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { files(s).isEmpty ? super.draggingEntered(s) : .copy }
+  override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { files(s).isEmpty ? super.draggingUpdated(s) : .copy }
+  override func prepareForDragOperation(_ s: NSDraggingInfo) -> Bool { files(s).isEmpty ? super.prepareForDragOperation(s) : true }
+  override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+    let all = files(s)
+    if all.isEmpty { return super.performDragOperation(s) }
+    var p = convert(s.draggingLocation, from: nil)
+    if !isFlipped { p.y = bounds.height - p.y }
+    onFiles?(all, p)
+    return true
+  }
+  override func concludeDragOperation(_ s: NSDraggingInfo?) { if let s, !files(s).isEmpty { return }; super.concludeDragOperation(s) }
+}
+
 // ── one window ───────────────────────────────────────────────────────────
 final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSSplitViewDelegate {
   static var all: [JotWindow] = []
-  let term: WKWebView, preview: WKWebView, split = NSSplitView(), port = freePort(), args: [String], look = Look()
+  let term: DropView, preview: DropView, split = NSSplitView(), port = freePort(), args: [String], look = Look()
   var pty: Pty?, waiting = Data(), drawing = false, closing = false, started = Date(), titles: NSKeyValueObservation?
   var tall = false, windows = 1, others = 2, cell = 16.0, placing = false, snap: DispatchWorkItem?
   var onClosed: (() -> Void)?, path = "" // of the note open in Vim
@@ -143,8 +165,8 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     self.args = args
     let config = WKWebViewConfiguration()
     config.setURLSchemeHandler(Files(), forURLScheme: "jot-app")
-    term = WKWebView(frame: .zero, configuration: config)
-    preview = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    term = DropView(frame: .zero, configuration: config)
+    preview = DropView(frame: .zero, configuration: WKWebViewConfiguration())
     let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
     let window = WindowKind(contentRect: NSRect(x: 0, y: 0, width: min(1500, screen.width * 0.92), height: min(950, screen.height * 0.9)),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -162,6 +184,10 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     split.layoutSubtreeIfNeeded()
     layout()
     for v in [term, preview] { v.navigationDelegate = self; v.uiDelegate = self; v.underPageBackgroundColor = NSColor(white: 0.08, alpha: 1); v.setValue(false, forKey: "drawsBackground") }
+    term.onFiles = { [weak self] files, _ in self?.drop(files, 0) }
+    preview.onFiles = { [weak self] files, p in
+      self?.preview.evaluateJavaScript("window.lineAt?.(\(p.x), \(p.y))") { line, _ in self?.drop(files, line as? Int ?? 0) }
+    }
     window.backgroundColor = .windowBackgroundColor
     window.titlebarSeparatorStyle = .none
     window.titlebarAppearsTransparent = true
@@ -220,6 +246,15 @@ final class JotWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHand
     if #available(macOS 26.0, *), w === preview {
       w.evaluateJavaScript("document.documentElement.classList.add('native-tools')")
     }
+  }
+
+  /// Files go into the note below this line, or below Vim's cursor for 0: live.mjs makes the lines, Vim writes them
+  func drop(_ files: [String], _ line: Int) {
+    var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/embed")!)
+    r.httpMethod = "POST"; r.setValue("1", forHTTPHeaderField: "x-jot")
+    r.httpBody = try? JSONSerialization.data(withJSONObject: ["files": files, "line": line] as [String: Any])
+    URLSession.shared.dataTask(with: r).resume()
+    window?.makeFirstResponder(term); term.evaluateJavaScript("focusTerm()")
   }
 
   /// The page is there once a note is open in Vim
@@ -464,7 +499,7 @@ final class PlainWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHa
     get { UserDefaults.standard.bool(forKey: "plain") }
     set { UserDefaults.standard.set(newValue, forKey: "plain") }
   }
-  let view: WKWebView
+  let view: DropView
   var closing = false
 
   init(_ args: [String]) {
@@ -472,7 +507,7 @@ final class PlainWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHa
     config.setURLSchemeHandler(Files(), forURLScheme: "jot-app")
     let words = (try? JSONSerialization.data(withJSONObject: args)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     config.userContentController.addUserScript(WKUserScript(source: "window.jotArgs = " + words, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    view = WKWebView(frame: .zero, configuration: config)
+    view = DropView(frame: .zero, configuration: config)
     let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
     let window = WindowKind(contentRect: NSRect(x: 0, y: 0, width: min(1100, screen.width * 0.8), height: min(900, screen.height * 0.9)),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -488,6 +523,9 @@ final class PlainWindow: NSWindowController, NSWindowDelegate, WKScriptMessageHa
     window.center(); window.setFrameAutosaveName("jot-plain")
     if let last = PlainWindow.all.last?.window { window.setFrameOrigin(NSPoint(x: last.frame.minX + 24, y: last.frame.minY - 24)) }
     view.navigationDelegate = self; view.uiDelegate = self
+    view.onFiles = { [weak self] files, p in
+      self?.view.callAsyncJavaScript("await window.jotMac?.drop(files, x, y)", arguments: ["files": files, "x": p.x, "y": p.y], in: nil, in: .page) { _ in }
+    }
     PlainWindow.all.append(self)
     window.makeFirstResponder(view)
     view.load(URLRequest(url: URL(string: "jot-app://app/index.html")!))

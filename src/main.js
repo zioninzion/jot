@@ -119,7 +119,7 @@ const decoPlugin = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations }
 );
 
-/* ![name](~/file.pdf): its pages under the line, in the Mac app. A browser has no files */
+/* ![name](~/file.pdf): its pages, or the picture, under the line, in the Mac app. A browser has no files */
 class PdfWidget extends WidgetType {
   constructor(to) { super(); this.to = to; }
   eq(other) { return other.to === this.to; }
@@ -1356,12 +1356,23 @@ async function switchToVim() {
   if (await saved()) desk.tell({ vim: cur.saved ? [root + '/' + cur.id] : [] });
   else msg('this note could not be saved, so it stays open here', 5000);
 }
+/** Files dropped at a place in the window: each is shown below the line there */
+async function drop(files, x, y) {
+  const mine = cur, at = view.posAtCoords({ x, y }) ?? view.state.selection.main.head;
+  try {
+    const { lines, copied } = await desk.embed(files);
+    if (cur !== mine) return;
+    putBelow(view, Math.min(at, view.state.doc.length), lines.join('\n'));
+    view.focus();
+    if (copied) msg(`copied to ${copied}`, 5000);
+  } catch (e) { msg(e.message, 6000); }
+}
 /** window.jotArgs: the words after `jot app` */
 async function startMac() {
   // what app/jot.swift calls for its menu
   window.jotMac = {
     saved, switchToVim, notes: () => notesPalette(), settings: settingsPanel, help: () => showHelp(), outline: () => toggleOutline(),
-    lock: lockNote, free: freeNote, hide: hideNote,
+    lock: lockNote, free: freeNote, hide: hideNote, drop,
     undo: () => undo(view), redo: () => redo(view), all: () => { view.focus(); selectAll(view); }, find: () => openSearchPanel(view),
     size: (n) => { S.size = n ? Math.min(48, Math.max(10, S.size + n)) : DEFAULTS.size; applySettings(); },
   };

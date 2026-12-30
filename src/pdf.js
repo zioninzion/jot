@@ -1,8 +1,9 @@
-// A PDF shown in a note, "![Outline](~/Documents/outline.pdf)": a box under the line with its pages, which
-// come one by one as pictures (pdf-view.mjs) when they are scrolled to. A click on a page makes it larger.
-const EMBED = /!\[[^\]]+\]\((~\/[^\s)]+\.pdf)\)/gi;
-/** The PDFs that a line shows */
-export const embeds = (line) => (line.includes('![') ? [...line.replace(/`[^`]+`/g, '').matchAll(EMBED)].map((m) => m[1]) : []);
+// A PDF or a picture shown in a note, "![Outline](~/Documents/outline.pdf)": a box under the line. The pages of a PDF
+// come one by one as pictures (pdf-view.mjs) when they are scrolled to. A click on a page or a picture makes it larger.
+import { SHOWN } from './links.js';
+const EMBED = /!\[[^\]]+\]\((~\/[^\s)]+)\)/g;
+/** What a line shows: the links */
+export const embeds = (line) => (line.includes('![') ? [...line.replace(/`[^`]+`/g, '').matchAll(EMBED)].map((m) => m[1]).filter((to) => SHOWN.test(to)) : []);
 
 /** From the server of the preview or of the phone */
 export const served = {
@@ -16,11 +17,30 @@ export const served = {
   page: (to, n, w, stamp) => `/pdf?${new URLSearchParams({ to, n, w, v: stamp })}`,
 };
 
+/** Larger or smaller; what was clicked stays in view */
+function zoom(box, el, inner, e) {
+  const r = el.getBoundingClientRect(), x = e.detail ? (e.clientX - r.left) / r.width : .5, y = e.detail ? (e.clientY - r.top) / r.height : 0;
+  inner.classList.toggle('large');
+  box.scrollTo(el.offsetLeft + x * el.offsetWidth - box.clientWidth / 2, el.offsetTop + y * el.offsetHeight - box.clientHeight / 2);
+}
+async function picture(box, to, from, stamp) {
+  const b = document.createElement('button'), img = new Image(), inner = document.createElement('div');
+  img.alt = '';
+  img.src = await from.page(to, 0, 0, stamp);
+  await img.decode().catch(() => { throw new Error('this picture could not be shown'); });
+  b.type = 'button'; b.setAttribute('aria-label', 'Picture: larger or smaller');
+  b.onclick = (e) => zoom(box, b, inner, e);
+  b.append(img); inner.append(b);
+  box.classList.add('picture');
+  box.replaceChildren(inner);
+}
+
 function make(to, from) {
   const box = document.createElement('div');
   box.className = 'pdf';
-  box.textContent = 'Opening the PDF…';
-  from.info(to).then(({ stamp, pages }) => {
+  box.textContent = 'Opening…';
+  from.info(to).then(({ stamp, pages, picture: one }) => {
+    if (one) return picture(box, to, from, stamp);
     const inner = document.createElement('div');
     const load = async (b) => {
       const w = Math.min(2400, Math.ceil(b.clientWidth * devicePixelRatio / 400) * 400), n = +b.dataset.n;
@@ -40,10 +60,7 @@ function make(to, from) {
       b.type = 'button'; b.dataset.n = n; b.style.aspectRatio = `${w} / ${h}`;
       b.setAttribute('aria-label', `Page ${n + 1} of ${pages.length}: larger or smaller`);
       b.onclick = (e) => {
-        const r = b.getBoundingClientRect(), x = e.detail ? (e.clientX - r.left) / r.width : .5, y = e.detail ? (e.clientY - r.top) / r.height : 0;
-        inner.classList.toggle('large');
-        // what was clicked stays in view
-        box.scrollTo(b.offsetLeft + x * b.offsetWidth - box.clientWidth / 2, b.offsetTop + y * b.offsetHeight - box.clientHeight / 2);
+        zoom(box, b, inner, e);
         seen.disconnect();
         for (const p of inner.children) seen.observe(p); // sharper, for those in view
       };
@@ -51,7 +68,7 @@ function make(to, from) {
       seen.observe(b);
     }
     box.replaceChildren(inner);
-  }).catch((e) => { box.textContent = 'PDF: ' + e.message; box.classList.add('failed'); });
+  }).catch((e) => { box.textContent = decodeURIComponent(to.split('/').at(-1)) + ': ' + e.message; box.classList.add('failed'); });
   box.addEventListener('scroll', () => { if (box.isConnected) box.at = [box.scrollLeft, box.scrollTop]; });
   return box;
 }
@@ -69,7 +86,7 @@ export function pdfBox(to, from) {
 
 /** Puts the boxes into lines that were just drawn and are in the page */
 export function showPdfs(lines, from = served) {
-  for (const el of lines) for (const a of el.querySelectorAll('a[data-pdf]')) {
+  for (const el of lines) for (const a of el.querySelectorAll('a[data-show]')) {
     if (!a.closest('.st')) el.insertBefore(pdfBox(a.dataset.to, from), el.querySelector('.vs, .st'));
   }
 }

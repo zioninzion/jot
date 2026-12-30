@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { login, setLogin } from '../web-verses.mjs';
 import { addBooks, bibleProblem, cleanPath, notesProblem, tidy } from '../setup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), at = (...p) => join(root, ...p);
@@ -81,6 +82,14 @@ try {
     const notes = await path('   A folder with its footnotes (GenN.htm to RevN.htm), or Enter to skip:', notesProblem);
     if (notes) local.footnotes = tidy(notes);
   }
+  if (!local.rcv && !process.env.JOT_RCV) {
+    const had = await login();
+    say('   Without it, Recovery Version verses can come from api.lsm.org, with a free app id and token from there.');
+    const id = await ask(had.id ? '   You have a login. Enter keeps it; another app id:' : '   App id, or press Enter to skip:');
+    const token = id && await ask('   Token:');
+    if (id && token) await setLogin({ id, token });
+    else if (id) say('  Not used: it needs the token too.');
+  }
   if (JSON.stringify(local) !== before) {
     await writeFile(at('local.json.new'), JSON.stringify(local, null, 2) + '\n');
     await rename(at('local.json.new'), at('local.json'));
@@ -99,7 +108,7 @@ try {
   if (!npm('run', '--silent', 'build', '--', '--logLevel', 'error')) throw new Error('the build did not work; its message is above');
   await status();
   if (problems.length) say('\n' + problems.join('\n'));
-  if (!existsSync(at('dist/rcv.txt'))) say('\nFor Recovery Version verses in the web app, get a free app id and token from api.lsm.org\nand enter them in :settings.');
+  if (!existsSync(at('dist/rcv.txt'))) say('\nFor Recovery Version verses in the web app (npm start), enter the app id and token\nfrom api.lsm.org in :settings. The Mac app, PDFs and the phone use the login given here.');
   say('\nThe text of others stays on this computer: do not share dist/, data/ or local.json.');
   say('Try it:   npm start    opens jot in your browser, which keeps those notes');
   say('Keep it:  bin/jot app  on a Mac, uses your own Vim and saves notes as files in ~/jot-notes, with backups');

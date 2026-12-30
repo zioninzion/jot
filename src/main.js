@@ -20,7 +20,7 @@ import { counter } from './typing.js';
 import { hidden as isHidden } from './lock.js';
 import { merge, movedTo } from './merge.js';
 import { parseOutline, locate, outlineFold, foldPoints, foldNotes } from './outline.js';
-import { findRefs, refAt, parseQuery, fetchVerses } from './bible.js';
+import { findRefs, refAt, parseQuery, fetchVerses, setWeb } from './bible.js';
 import { placeCard, versesHtml } from './verses.js';
 import { bestLine, prepare, rank } from './rank.js';
 import { orders, sorted, sortIn } from './sort.js';
@@ -56,7 +56,13 @@ export const FONTS = {
 };
 const DEFAULTS = { vim: true, font: 'Iowan Old Style', customFont: '', size: 20, lh: 1.6, width: 70, theme: 'dark', status: true, lsmId: '', lsmToken: '', translation: 'kjv', verseFmt: 'block' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lw.settings') || '{}'));
-if (desk.mac) S.vim = false; // there, Vim is a window of its own
+if (desk.mac) {
+  S.vim = false; // there, Vim is a window of its own
+  setWeb(desk.verses);
+  // the login was kept in this page before; now all of jot on this Mac uses one
+  if (S.lsmId && S.lsmToken) desk.login().then((had) => (had.id ? null : desk.setLogin(S.lsmId, S.lsmToken)))
+    .then(() => { S.lsmId = S.lsmToken = ''; applySettings(); }).catch((e) => console.error(e));
+}
 const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
 deviceTheme.addEventListener('change', () => { if (S.theme === 'system') applySettings(); });
 function applySettings() {
@@ -989,6 +995,11 @@ function settingsPanel() {
     i.oninput = () => { S[key] = i.value.trim(); applySettings(); };
     return i;
   };
+  // on the Mac the login is not this page's own: the preview, PDFs and the phone use it too
+  const lsm = desk.mac ? [h('input', { type: 'text', placeholder: 'app id', disabled: true }), h('input', { type: 'password', placeholder: 'token', disabled: true })] : [txt('lsmId', 'app id'), txt('lsmToken', 'token', 'password')];
+  if (desk.mac) desk.login().then(({ id, token }) => {
+    [id, token].forEach((v, i) => { lsm[i].value = v; lsm[i].disabled = false; lsm[i].oninput = () => desk.setLogin(lsm[0].value, lsm[1].value).catch((e) => msg(e.message)); });
+  }, (e) => msg(e.message));
   const fontSel = sel('font', Object.keys(FONTS).map((f) => [f, f]));
   [...fontSel.options].forEach((o) => (o.style.fontFamily = FONTS[o.value]));
   const editing = h('select', {}, h('option', { value: 'plain' }, 'Click and type'), h('option', { value: 'vim' }, 'Vim keys'));
@@ -1012,9 +1023,9 @@ function settingsPanel() {
     row('Text width (ch)', num('width', 30, 200, 2)),
     row('Theme', sel('theme', [['system', 'System'], ['dark', 'Dark'], ['black', 'Pure black'], ['light', 'Light'], ['sepia', 'Sepia']])),
     row('Status line', status),
-    h('div', { class: 's-sec' }, 'Bible source (only used when the build has no local Recovery Version text)'),
-    row('LSM app id', txt('lsmId', 'app id')),
-    row('LSM token', txt('lsmToken', 'token', 'password')),
+    h('div', { class: 's-sec' }, `Bible source (only used when the build has no local Recovery Version text)${desk.mac ? '; the preview, PDFs and the phone use the same LSM login' : ''}`),
+    row('LSM app id', lsm[0]),
+    row('LSM token', lsm[1]),
     row('Fallback Bible', sel('translation', [['kjv', 'KJV'], ['asv', 'ASV'], ['web', 'WEB'], ['darby', 'Darby'], ['ylt', "Young's Literal"]])),
     h('div', { class: 's-sec' }, `Abbreviations: ${abbrevs.size.toLocaleString()} loaded`),
     h('div', { class: 's-btns' },

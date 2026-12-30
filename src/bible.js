@@ -253,20 +253,32 @@ async function localVerses(ref) {
   return { verses, copyright: 'Recovery Version © Living Stream Ministry', version: 'RcV' };
 }
 
+// how verses come from the web: a page of the Mac's own asks the Mac instead (web-verses.mjs)
+let web = fromWeb;
+export const setWeb = (fn) => { web = fn; };
+
 const mem = new Map(); // web results, in memory only (LSM's API terms: no offline storage)
 
 export async function fetchVerses(ref, settings) {
   const own = await localVerses(ref);
-  if (own) return own;
-  const key = (settings.lsmId ? 'rv:' : settings.translation + ':') + ref.display;
+  return own || web(ref, settings);
+}
+
+/** r.json(), or what went wrong in words */
+async function answerOf(url, options = {}) {
+  let r;
+  try { r = await fetch(url, { ...options, signal: AbortSignal.timeout(15000) }); } catch { throw new Error('The verses could not be reached on the web'); }
+  if (options.headers && (r.status === 401 || r.status === 403)) throw new Error('api.lsm.org did not accept the app id and token');
+  try { return await r.json(); } catch { throw new Error(`No verses came back (${new URL(url).host}, ${r.status})`); }
+}
+
+export async function fromWeb(ref, settings) {
+  const key = (settings.lsmId && settings.lsmToken ? 'rv:' : settings.translation + ':') + ref.display;
   if (mem.has(key)) return mem.get(key);
   let res;
   if (settings.lsmId && settings.lsmToken) {
     const url = `https://api.lsm.org/recver/txo.php?String=${encodeURIComponent(ref.display.replace(/(\d)[a-c]\b/gi, '$1'))}&Out=json`;
-    const r = await fetch(url, {
-      headers: { Authorization: 'Basic ' + btoa(settings.lsmId + ':' + settings.lsmToken) },
-    });
-    const j = await r.json();
+    const j = await answerOf(url, { headers: { Authorization: 'Basic ' + btoa(settings.lsmId + ':' + settings.lsmToken) } });
     if (!j.verses || !j.verses.length) throw new Error(j.message || 'No verses returned');
     res = { verses: j.verses.map((v) => ({ ref: v.ref, text: v.text })), copyright: j.copyright, version: 'RcV' };
   } else {
@@ -277,12 +289,11 @@ export async function fetchVerses(ref, settings) {
       if (!s.includes(':') && chap && BOOKS[ref.book][2] !== 1) s = chap + ':' + s;
       chap = s.split(':')[0];
       const q = BOOKS[ref.book][2] === 1 && !s.includes(':') ? `${ref.name} 1:${s}` : `${ref.name} ${s}`;
-      const r = await fetch(`https://bible-api.com/${encodeURIComponent(q.replace(/\s/g, '+'))}?translation=${settings.translation || 'kjv'}`);
-      const j = await r.json();
+      const j = await answerOf(`https://bible-api.com/${encodeURIComponent(q.replace(/\s/g, '+'))}?translation=${settings.translation || 'kjv'}`);
       if (j.error) throw new Error(j.error);
       for (const v of j.verses) verses.push({ ref: `${BOOKS[ref.book][1]} ${v.chapter}:${v.verse}`, text: v.text.replace(/\s+/g, ' ').trim() });
     }
-    res = { verses, copyright: `${(settings.translation || 'kjv').toUpperCase()} (public domain) · add an LSM token in settings for the Recovery Version`, version: (settings.translation || 'kjv').toUpperCase() };
+    res = { verses, copyright: `${(settings.translation || 'kjv').toUpperCase()} (public domain) · ${settings.how || 'add an LSM token in settings for the Recovery Version'}`, version: (settings.translation || 'kjv').toUpperCase() };
   }
   mem.set(key, res);
   return res;

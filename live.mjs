@@ -6,7 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { join, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { noteRefs, tidyRefs, fetchVerses, searchVerseText, setLoader } from './src/bible.js';
+import { noteRefs, tidyRefs, fetchVerses, searchVerseText } from './src/bible.js';
+import { verses as versesFor } from './web-verses.mjs';
 import { searchLibrary } from './library.mjs';
 import { findHymns, hymnOnLine, hymnText, hymnUrl } from './hymn-search.mjs';
 import { share, html, pdf } from './share.mjs';
@@ -54,6 +55,11 @@ const server = createServer(async (req, res) => {
     const { code, type, body, cache } = await pdfAnswer(req);
     res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' }); return res.end(body);
   }
+  if (path === '/verses') { // those the page has no text of
+    if (req.method !== 'POST' || req.headers['x-jot'] !== '1') { res.writeHead(405); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(await versesFor(new URL(req.url, 'http://x').searchParams.get('ref'))));
+  }
   if (path === '/storage') { res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(await storage())); }
   if (path === '/hymn') { // the link on a Hymn: line
     const h = await loadHymns().then((list) => hymnOnLine(list, new URL(req.url, 'http://x').searchParams.get('t') || '')).catch(() => null);
@@ -78,11 +84,6 @@ const server = createServer(async (req, res) => {
   } catch {
     res.writeHead(404); res.end(file === 'live.html' ? 'Run `npm run build` in the jot folder first.' : 'not found');
   }
-});
-
-setLoader(async (path) => {
-  const body = await readFile(join(DIST, path), 'utf8').catch(() => null);
-  return { ok: body !== null, text: async () => body, json: async () => JSON.parse(body) };
 });
 
 /** Answer Vim's verse picker: the reference at, else before, else after the cursor. */

@@ -13,6 +13,7 @@ import { ABBREV } from './abbrev-path.mjs';
 import { searchLibrary } from './library.mjs';
 import { find } from './note-index.mjs';
 import { storage } from './storage.mjs';
+import { login, setLogin, verses } from './web-verses.mjs';
 import { record as sawOpen } from './opened.mjs';
 import { codec, ops as lock, ring } from './lock.mjs';
 import { change, hash, read } from './notes.mjs';
@@ -71,6 +72,9 @@ export const ops = {
     ({ path, title, updated: time, created, opened, line: at ? shown(await read(path) || '').split('\n')[at - 1]?.trim() || '' : '' }))),
   count: async () => (await files()).length,
   storage: () => storage(),
+  /* verses from the web, and the login for them */
+  verses: ({ ref, translation }) => verses(ref, translation),
+  login, setLogin,
   get: ({ path }) => (isNote(path) ? about(path) : null),
   /** null: as it was; {gone}; or the note as it is now */
   look: async ({ path, rev }) => { const n = isNote(path) && await about(path); return !n ? { gone: true } : n.rev === rev ? null : n; },
@@ -113,11 +117,12 @@ if (process.argv[1] && await realpath(process.argv[1]).catch(() => '') === fileU
   createInterface({ input: process.stdin }).on('line', (l) => {
     let m;
     try { m = JSON.parse(l); } catch { return; }
-    // one at a time, so that a note is not written twice at once
-    last = last.then(async () => {
+    const answer = async () => {
       let r;
       try { if (!Object.hasOwn(ops, m.op)) throw new Error('no such thing: ' + m.op); r = { value: await ops[m.op](m) ?? null }; } catch (e) { r = { error: e.message }; }
       process.stdout.write('\n' + JSON.stringify({ desk: m.id, ...r }) + '\n');
-    });
+    };
+    // one at a time, so that a note is not written twice at once; the web may be slow, and saving does not wait for it
+    if (m.op === 'verses') answer(); else last = last.then(answer);
   }).on('close', () => last.then(() => { if (changed) backUp(); process.exit(0); }));
 }

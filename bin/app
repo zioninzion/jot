@@ -108,7 +108,7 @@ END
     [ -z "$others" ] || fail "$(basename "$f") needs what other Macs do not have: $(echo "$others" | head -1)"
   done
   mkdir "$new/home"
-  for f in desk print pdf-rows import share find-notes links merge trash; do
+  for f in web-verses desk print pdf-rows import share find-notes links merge trash; do
     env -i HOME="$new/home" PATH=/usr/bin:/bin TRY="$in/$f.mjs" "$c/Helpers/node" --input-type=module -e "await import(process.env.TRY)" < /dev/null > /dev/null ||
       fail "$f.mjs does not run by itself"
   done

@@ -22,6 +22,7 @@ import { NOTES, inside, isNote } from './trash.mjs';
 import * as typing from './typing.mjs';
 import * as opened from './opened.mjs';
 import { storage } from './storage.mjs';
+import { verses } from './web-verses.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url)), DIST = join(ROOT, 'dist');
 const PORT = +process.env.PORT || 4749;
@@ -255,7 +256,7 @@ const server = createServer(async (req, res) => {
   try {
     if (!await allowed(req)) return answer(403, 'This jot only answers its owner\'s own devices.');
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    if (['/api/sync', '/api/history', '/api/quotes', '/api/pdf', '/api/storage'].includes(path)) {
+    if (['/api/sync', '/api/history', '/api/quotes', '/api/pdf', '/api/storage', '/api/verses'].includes(path)) {
       // the extra header keeps other web pages from posting here
       if (req.method !== 'POST' || req.headers['x-jot'] !== '1') return answer(405, 'no');
       const parts = [];
@@ -268,6 +269,7 @@ const server = createServer(async (req, res) => {
         return answer(200, data, 'application/pdf', { 'Cache-Control': 'no-store' });
       }
       if (path === '/api/history') return answer(200, await zip(JSON.stringify(await versions(body.path))), 'application/json', { 'Content-Encoding': 'gzip' });
+      if (path === '/api/verses') return answer(200, await zip(JSON.stringify(await verses(body.ref))), 'application/json', { 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
       if (path === '/api/storage') return answer(200, await zip(JSON.stringify(await storage())), 'application/json', { 'Content-Encoding': 'gzip' });
       if (path === '/api/quotes') {
         const rows = (await library(quoteDir)).map(({ paras, cite }) => ({ paras, cite }));

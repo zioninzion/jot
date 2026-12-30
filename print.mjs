@@ -69,12 +69,13 @@ const curly = (t) => t.replace(/(^|[\s(\[—])"/g, '$1“').replace(/"/g, '”')
 const verse = (t) => escHtml(curly(t.replace(/ \/ /g, ' ').trim())).replace(/\[([^\]]+)\]/g, '<em>$1</em>');
 const whole = (html) => html.replace(/\d+[a-c]?-\d+[a-c]?(?![\d:])/g, '<i class="r">$&</i>');
 
-async function versesHtml(list, left) {
+async function versesHtml(list, left, from) {
   const out = [];
   for (const { ref, range } of list) {
     const label = `${abbr(ref)} ${span(range)}`;
     const found = await fetchVerses({ ...ref, rest: span(range), display: label }, { translation: 'kjv' }).catch(() => null);
     if (!found) continue;
+    from.add(found.version);
     const text = found.verses.map((v, i) => (i ? `<sup>${/\d+$/.exec(v.ref)[0]}</sup>` : '') + verse(v.text)).join(' ');
     out.push(`<p class="v" style="--in:${left}pt"><b>${escHtml(found.verses.length > 1 ? label : found.verses[0].ref)}</b>—${text}</p>`);
   }
@@ -92,6 +93,7 @@ export async function article(lines, title, { verses = false, notes = true, by =
   const bare = (html) => (notes ? html : html.replace(/<sup>.*?<\/sup>/g, ''));
 
   // what stands above the outline
+  const from = new Set(); // the versions of the verses printed
   let n = 0, name = '', label = '', copyright = '', reading = '', readingAt = -1;
   const meta = [];
   for (; n < lines.length && !point(n); n++) {
@@ -128,7 +130,7 @@ export async function article(lines, title, { verses = false, notes = true, by =
       const cls = p.rank === 10 ? 'pt main' : `pt${depth === 1 ? ' d1' : ''}${depth ? '' : more}`;
       out.push(`<p class="${cls}" style="--in:${left}pt"><span class="mk">${escHtml(p.marker)}</span>${clean(bare(text))}</p>`);
       printed = verses ? toPrint(lines[n], refs[n]) : [];
-      out.push(...await versesHtml(printed, left));
+      out.push(...await versesHtml(printed, left, from));
       continue;
     }
     if (byLine.get(n + 1)) { left = 0; under = false; out.push(`<p class="sub">${clean(bare(b.html))}</p>`); continue; }
@@ -150,7 +152,7 @@ export async function article(lines, title, { verses = false, notes = true, by =
     const text = clean(b.html).replace(/^<span class="mk">(.*?)<\/span>/, '$1 ');
     out.push(`<p class="note${under && !b.flush ? '' : ' top'}${more}" ${at}>${b.cls === 'q' ? `<b>${text}</b>` : text}</p>`);
   }
-  const end = copyright || (verses ? 'Recovery Version verses © Living Stream Ministry' : '');
+  const end = copyright || (from.has('RcV') ? 'Recovery Version verses © Living Stream Ministry' : from.size ? `Verses: ${[...from].join(', ')}` : '');
   if (end) out.push(`<p class="end">${escHtml(end)}</p>`);
   return `<article>${out.join('\n')}</article>`;
 }

@@ -75,6 +75,13 @@ export const quotes = async (q) => (await ask('quotes', { q })).map((x, i) => ({
 export const addQuote = (text, cite) => ask('addQuote', { paras: text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), cite });
 export const ministry = (q) => ask('ministry', { q });
 export const storage = () => ask('storage');
+export async function verses(ref, { translation }) {
+  const r = await ask('verses', { ref: ref.display, translation });
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+export const login = () => ask('login');
+export const setLogin = (id, token) => ask('setLogin', { id, token });
 export const opened = (path) => ask('opened', { path });
 export const typed = (runs) => ask('typed', { runs });
 export const reveal = (path) => ask('reveal', { path });

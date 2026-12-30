@@ -7,10 +7,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
-import { setLoader } from '../src/bible.js';
+import { basename, join, resolve } from 'node:path';
+import '../web-verses.mjs';
 import { html, pdf } from '../share.mjs';
 import { locked } from '../src/lock.js';
 
@@ -25,11 +23,6 @@ if (!path) fail(`no note or folder ${name}`);
 const files = statSync(path).isDirectory()
   ? readdirSync(path).filter((f) => /\.md$/.test(f) && !/^\.|\.study\.md$/.test(f)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((f) => join(path, f)) : [path];
 if (!files.length) fail(`no notes in ${name}`);
-const DIST = join(dirname(dirname(fileURLToPath(import.meta.url))), 'dist');
-setLoader(async (p) => {
-  const body = await readFile(join(DIST, p), 'utf8').catch(() => null);
-  return { ok: body !== null, text: async () => body, json: async () => JSON.parse(body) };
-});
 if (!web) console.log(`jot: making the PDF${files.length > 1 ? ` of ${files.length} notes` : ''}…`);
 try {
   const all = files.map((f) => ({ text: readFileSync(f, 'utf8').trimEnd(), title: basename(f, '.md') })), open = all.filter((n) => !locked(n.text));

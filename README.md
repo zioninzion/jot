@@ -297,7 +297,7 @@ let g:jot_theme = 'light'      " optional, until you pick one with :theme; the o
 
 `npm run build` copies your local verse text and footnotes into `dist/`, and all verse lookups use them, offline. Popups list each verse's footnotes; click one to open or close it (a single verse shows them opened). To say where they are, copy `local.example.json` to `local.json` (it is gitignored) and put your paths in it, or set `$JOT_RCV` and `$JOT_NOTES_HTML`; rebuild after changing the files. `rcv` is a text file with one `Gen. 1:1 In the beginning...` line per verse, and `footnotes` a folder with `GenN.htm` to `RevN.htm`. `hymns` (`$JOT_HYMNS`) is optional: a folder with Songbase indexes that fills in missing titles. The text is copyrighted by Living Stream Ministry: `dist/` is gitignored to keep it out of the repo, so don't publish that folder.
 
-Without the file, verses come from api.lsm.org if you add an app id and token in `:settings`, otherwise from bible-api.com (KJV and others).
+Without the file, verses come from api.lsm.org if you add a free app id and token, otherwise from bible-api.com (KJV and others). On a Mac, give them to `jot setup`, or in **Settings** of the Mac app without Vim: the app, the preview, PDFs and the phone all use that one login, kept in `~/Library/Application Support/jot/lsm.json`, which only you can read. The web app (`npm start`) has its own, in `:settings`. The phone gets such verses through the Mac and does not keep them, so they need the Mac awake; searching the Bible for a phrase needs the file.
 
 ### Ministry books
 
@@ -346,6 +346,7 @@ bin/backup      version history and iCloud copy
 setup.mjs       jot setup (bin/setup.mjs: the questions)
 rcv.mjs         reads the local Recovery Version text and footnotes at build time
 local.mjs       finds those files, from local.json
+web-verses.mjs  verses from the web without them, for everything on the Mac and the phone, and the LSM login
 bin/jot         opens Vim with the preview
 src/live.js     preview page (src/render.js renders the lines)
 serve.mjs       zero-dependency static server (+ /abbrev.vim)

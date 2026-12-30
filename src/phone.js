@@ -9,7 +9,7 @@ import { target } from './links.js';
 import { showPdfs } from './pdf.js';
 import { PRIVATE, render, escHtml } from './render.js';
 import { versesHtml } from './verses.js';
-import { parseQuery, fetchVerses, searchVerseText, noteRefs, tidyRefs } from './bible.js';
+import { parseQuery, fetchVerses, searchVerseText, setWeb, noteRefs, tidyRefs } from './bible.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { overlay, points, places, blocks, resolve, linkText, saveBlock, studyOf, messageOf, isStudy, SPEAKER, READING } from './study.js';
 import { movedTo } from './merge.js';
@@ -1024,6 +1024,13 @@ $('#page').onclick = (e) => {
 $('#hide').onclick = () => { if (isStudy(open)) go(messageOf(open)); else { showStudy = !showStudy; drawNote(); } };
 $('#edit').onclick = () => write();
 
+// Without the Bible text on the phone, the Mac gets the verses: this page may only talk to the Mac
+setWeb(async (ref) => {
+  const r = await fetch('/api/verses', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jot': '1' }, body: JSON.stringify({ ref: ref.display }), signal: AbortSignal.timeout(40000) })
+    .then((a) => (a.ok ? a.json() : { error: 'The Mac answered ' + a.status }), () => ({ error: 'This verse is not on the phone, and the Mac cannot be reached' }));
+  if (r.error) throw new Error(r.error);
+  return r;
+});
 async function verses(text, line) {
   const ref = parseQuery(text);
   if (!ref) return;
@@ -1482,7 +1489,7 @@ async function expandRefs(el) {
   const seen = new Set();
   const results = await Promise.all(refs.map(r => fetchVerses(r, { translation: 'kjv' }).catch(() => null)));
   div.innerHTML = results.map(r => r ? r.verses.filter(v => !seen.has(v.ref) && seen.add(v.ref)).map(v =>
-    `<p class="${look.marks.includes(v.ref) ? 'marked' : ''}"><b>${escHtml(v.ref)}</b> ${escHtml(v.text)}</p>`).join('') : 'Verse unavailable').join('');
+    `<p class="${look.marks.includes(v.ref) ? 'marked' : ''}"><b>${escHtml(v.ref)}${r.version === 'RcV' ? '' : ' ' + escHtml(r.version)}</b> ${escHtml(v.text)}</p>`).join('') : 'Verse unavailable').join('');
 }
 function toggleVerses(n) {
   document.body.classList.remove('outline-only');

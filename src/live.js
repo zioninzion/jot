@@ -4,7 +4,7 @@ import { render, escHtml } from './render.js';
 import { studyInto, looseHtml } from './studyview.js';
 import { placeCard, versesHtml } from './verses.js';
 import { align, endSpaces, selected, unalign } from './cursor.js';
-import { parseQuery, fetchVerses } from './bible.js';
+import { parseQuery, fetchVerses, setWeb } from './bible.js';
 import { hymnUrl } from '../hymn-search.mjs';
 import { showPdfs } from './pdf.js';
 import { storageHtml } from './storage.js';
@@ -267,6 +267,11 @@ const toLink = (e) => {
 };
 document.addEventListener('click', toLink, true);
 document.addEventListener('keydown', toLink, true);
+setWeb(async (ref) => {
+  const r = await fetch('/verses?ref=' + encodeURIComponent(ref.display), { method: 'POST', headers: { 'x-jot': '1' } }).then((a) => a.json(), () => ({ error: 'jot is not running any more' }));
+  if (r.error) throw new Error(r.error);
+  return r;
+});
 const tell = (path) => fetch(path, { method: 'POST', headers: { 'x-jot': '1' } }).catch(() => {});
 window.toggleOutline = () => tell('/toc'); // the Mac app's button and menu
 $('#toc').addEventListener('click', (e) => {
